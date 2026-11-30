@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Download } from 'lucide-react';
+import { Calendar, CheckCircle2, Download } from 'lucide-react';
 import { parseISO } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { useLocalizedDate } from '../../hooks/useLocalizedDate';
@@ -40,6 +40,9 @@ interface HeroHeaderProps {
   // have to find it in the menu.
   onDownloadAll?: () => void;
   isDownloading?: boolean;
+  // Start picking a few photos. Beside Download All because guests mostly
+  // want the handful they are in, and the menu is where nobody looked.
+  onSelectPhotos?: () => void;
 }
 
 // Widths the hero endpoint will build on request; anything larger gets the
@@ -92,7 +95,8 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
   photographerUrl,
   credits = [],
   onDownloadAll,
-  isDownloading = false
+  isDownloading = false,
+  onSelectPhotos
 }) => {
   const { t } = useTranslation();
   // HeroDivider renders nothing for these, so there is no shape to clear.
@@ -224,16 +228,30 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
               hasVisibleDivider ? 'bottom-16 sm:bottom-20' : 'bottom-3 sm:bottom-5'
             }`}
           >
-            {allowDownloads && onDownloadAll && (
-              <button
-                type="button"
-                onClick={onDownloadAll}
-                disabled={isDownloading}
-                className="gallery-hero-download"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                <span>{isDownloading ? t('gallery.preparingDownload') : t('gallery.downloadAll')}</span>
-              </button>
+            {allowDownloads && (onDownloadAll || onSelectPhotos) && (
+              <div className="gallery-hero-actions">
+                {onDownloadAll && (
+                  <button
+                    type="button"
+                    onClick={onDownloadAll}
+                    disabled={isDownloading}
+                    className="gallery-hero-download"
+                  >
+                    <Download className="w-4 h-4" aria-hidden="true" />
+                    <span>{isDownloading ? t('gallery.preparingDownload') : t('gallery.downloadAll')}</span>
+                  </button>
+                )}
+                {onSelectPhotos && (
+                  <button
+                    type="button"
+                    onClick={onSelectPhotos}
+                    className="gallery-hero-download gallery-hero-select"
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    <span>{t('gallery.selectPhotos')}</span>
+                  </button>
+                )}
+              </div>
             )}
             <HeroCredits ownerName={photographerName} ownerUrl={photographerUrl} credits={credits} />
           </div>

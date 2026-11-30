@@ -19,6 +19,9 @@ const { NotFoundError } = require('../utils/errors');
 const { ensureThumbnail, ensureThumbnailAtWidth, ensureHeroImage, ensureHeroAtWidth, ensureDisplayImage, ensureDisplayAtSize } = require('../services/imageProcessor');
 const { timingSafeEqualStr } = require('../utils/timingSafe');
 
+// Bump to make every visitor's browser fetch gallery tiles again.
+const THUMBNAIL_CACHE_VERSION = 2;
+
 // Get storage path from environment or default
 const getStoragePath = () => process.env.STORAGE_PATH || path.join(__dirname, '../../../storage');
 
@@ -426,7 +429,10 @@ router.get('/:slug/photos', verifyGalleryAccess, async (req, res) => {
           id: photo.id,
           filename: photo.filename,
           url: photoUrl,
-          thumbnail_url: photo.thumbnail_path ? `/api/gallery/${req.params.slug}/thumbnail/${photo.id}${wmQuery}` : null,
+          // tv= is a cache version: browsers keep tiles for a week, so when tile
+          // files were wrong (stale sized tiers, fixed 2026-11-30) bumping it is
+          // the only way to make returning visitors fetch them again.
+          thumbnail_url: photo.thumbnail_path ? `/api/gallery/${req.params.slug}/thumbnail/${photo.id}?${[`tv=${THUMBNAIL_CACHE_VERSION}`, wmVersion].filter(Boolean).join('&')}` : null,
           // Short muted montage for hover / in-view autoplay (videos only)
           preview_url: photo.preview_path ? `/api/gallery/${req.params.slug}/preview/${photo.id}` : null,
           // Without these the client cannot tell a video from a photo: `type`

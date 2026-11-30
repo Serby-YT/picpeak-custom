@@ -45,6 +45,8 @@ interface PhotoGridWithLayoutsProps {
   allowDownloads?: boolean;
   onDownloadAll?: () => void;
   isDownloading?: boolean;
+  // Hero "Select photos" button
+  onSelectPhotos?: () => void;
   protectionLevel?: 'basic' | 'standard' | 'enhanced' | 'maximum';
   useEnhancedProtection?: boolean;
   useCanvasRendering?: boolean;
@@ -90,6 +92,7 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
   allowDownloads = true,
   onDownloadAll,
   isDownloading = false,
+  onSelectPhotos,
   protectionLevel = 'standard',
   useEnhancedProtection = false,
   useCanvasRendering = false,
@@ -135,6 +138,13 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
   }, [categoryId, setSelectedPhotos]);
 
   const handlePhotoClick = (index: number) => {
+    // While picking, a tap picks. On a phone the tick circle is a small target
+    // and hover never reveals it, so the whole photo has to be the control.
+    if (isSelectionMode) {
+      const photo = photos[index];
+      if (photo) handlePhotoSelect(photo.id);
+      return;
+    }
     setOpenFeedbackInitially(false);
     setSelectedPhotoIndex(index);
   };
@@ -308,6 +318,7 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
           credits={credits}
           onDownloadAll={onDownloadAll}
           isDownloading={isDownloading}
+          onSelectPhotos={onSelectPhotos}
         />
       )}
 

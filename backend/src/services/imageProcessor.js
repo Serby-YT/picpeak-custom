@@ -884,22 +884,36 @@ async function ensureThumbnailAtWidth(photo, requestedWidth) {
   const filename = `thumb_${path.basename(originalPath)}`;
   const tierPath = path.join(tierDir, filename);
 
+  let source = originalPath;
+  let sourceMtimeMs = 0;
+  try {
+    sourceMtimeMs = (await fs.stat(originalPath)).mtimeMs;
+  } catch (err) {
+    // Original not reachable; a cached tier is still better than nothing.
+  }
+  try {
+    const displayCandidate = path.join(getDisplayPath(), displayFilename(originalPath));
+    const displayStats = await fs.stat(displayCandidate);
+    if (displayStats.size > 0) {
+      source = displayCandidate;
+      sourceMtimeMs = Math.max(sourceMtimeMs, displayStats.mtimeMs);
+    }
+  } catch (err) {
+    // No display copy; fall back to the original.
+  }
+
+  // The tier file is named after the photo's file name, not its id. Deleting a
+  // gallery's photos and uploading again reuses the same names, so an old tier
+  // file would keep showing the previous photo (2026-11-30: 620 of HighVibez's
+  // tiles showed a different picture than the viewer). Rebuild whenever the
+  // photo is newer than the tier.
   try {
     const stats = await fs.stat(tierPath);
-    if (stats.size > 0) {
+    if (stats.size > 0 && stats.mtimeMs >= sourceMtimeMs) {
       return path.relative(getStoragePath(), tierPath);
     }
   } catch (err) {
     // Not built yet.
-  }
-
-  let source = originalPath;
-  try {
-    const displayCandidate = path.join(getDisplayPath(), displayFilename(originalPath));
-    const displayStats = await fs.stat(displayCandidate);
-    if (displayStats.size > 0) source = displayCandidate;
-  } catch (err) {
-    // No display copy; fall back to the original.
   }
 
   await fs.mkdir(tierDir, { recursive: true });

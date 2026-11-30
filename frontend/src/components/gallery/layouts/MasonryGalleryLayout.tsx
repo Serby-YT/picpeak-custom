@@ -15,6 +15,23 @@ import justifiedLayout from 'justified-layout';
 import type { BaseGalleryLayoutProps } from './BaseGalleryLayout';
 import type { Photo } from '../../../types';
 
+// Tick on every tile while picking (the whole tile is the tap target, see
+// PhotoGridWithLayouts.handlePhotoClick), plus a wash over picked ones so the
+// choice reads at a glance on a small screen.
+const SelectionMark: React.FC<{ selected: boolean }> = ({ selected }) => (
+  <>
+    {selected && <div className="gallery-tile-selected" aria-hidden="true" />}
+    <div
+      className={`absolute top-2 right-2 z-20 w-6 h-6 rounded-full border-2 flex items-center justify-center pointer-events-none ${
+        selected ? 'bg-primary-600 border-primary-600' : 'bg-white/90 border-white'
+      }`}
+      aria-hidden="true"
+    >
+      {selected && <Check className="w-4 h-4 text-white" />}
+    </div>
+  </>
+);
+
 interface MasonryPhotoProps {
   photo: Photo;
   isSelected: boolean;
@@ -92,6 +109,7 @@ const MasonryPhoto: React.FC<MasonryPhotoProps> = ({
       />
 
       <VideoTileOverlay photo={photo} />
+      {isSelected && <div className="gallery-tile-selected" aria-hidden="true" />}
       
       {/* Feedback Indicators */}
       {feedbackEnabled && ((photo.comment_count ?? 0) > 0 || (photo.average_rating ?? 0) > 0 || (photo.like_count ?? 0) > 0) && (
@@ -202,7 +220,7 @@ const MasonryPhoto: React.FC<MasonryPhotoProps> = ({
         aria-checked={isSelected}
         data-testid={`gallery-photo-checkbox-${photo.id}`}
         className={`absolute top-2 right-2 z-20 transition-opacity ${
-          isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          isSelected || isSelectionMode ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
         }`}
         onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
       >
@@ -444,6 +462,7 @@ export const MasonryGalleryLayout: React.FC<BaseGalleryLayoutProps> = ({
               />
 
               <VideoTileOverlay photo={photo} />
+              {isSelectionMode && <SelectionMark selected={selectedPhotos.has(photo.id)} />}
 
               {/* Feedback Indicators */}
               {feedbackEnabled && ((photo.comment_count ?? 0) > 0 || (photo.average_rating ?? 0) > 0 || (photo.like_count ?? 0) > 0) && (
@@ -562,6 +581,7 @@ export const MasonryGalleryLayout: React.FC<BaseGalleryLayoutProps> = ({
               />
 
               <VideoTileOverlay photo={photo} />
+              {isSelectionMode && <SelectionMark selected={selectedPhotos.has(photo.id)} />}
 
               {/* Feedback Indicators */}
               {feedbackEnabled && ((photo.comment_count ?? 0) > 0 || (photo.average_rating ?? 0) > 0 || (photo.like_count ?? 0) > 0) && (
@@ -689,6 +709,7 @@ export const MasonryGalleryLayout: React.FC<BaseGalleryLayoutProps> = ({
               />
 
               <VideoTileOverlay photo={photo} />
+              {isSelectionMode && <SelectionMark selected={selectedPhotos.has(photo.id)} />}
 
               {/* Feedback Indicators */}
               {feedbackEnabled && ((photo.comment_count ?? 0) > 0 || (photo.average_rating ?? 0) > 0 || (photo.like_count ?? 0) > 0) && (

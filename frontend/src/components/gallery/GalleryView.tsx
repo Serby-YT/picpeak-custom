@@ -22,6 +22,7 @@ import { api } from '../../config/api';
 import { Upload, Menu } from 'lucide-react';
 import { galleryService, type DownloadPart } from '../../services/gallery.service';
 import { DownloadPartsModal } from './DownloadPartsModal';
+import { SelectionBar } from './SelectionBar';
 import { useWatermarkSettings } from '../../hooks/useWatermarkSettings';
 import { useGalleryCustomCss } from '../../hooks/useGalleryCustomCss';
 import type { Photo } from '../../types';
@@ -506,6 +507,29 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
     setIsSelectionMode(false);
   };
 
+  const exitSelection = () => {
+    setSelectedPhotos(new Set());
+    setIsSelectionMode(false);
+  };
+
+  const startSelecting = () => {
+    setIsSelectionMode(true);
+    // The button sits on the hero; bring the photos up so the first tap lands
+    // on one rather than on the cover.
+    requestAnimationFrame(() => {
+      const target = document.getElementById('gallery-category-bar-top') || document.querySelector('.photo-grid');
+      if (target) {
+        window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - 16, behavior: 'smooth' });
+      }
+    });
+  };
+
+  // Stable between renders so the selection bar does not drop a prepared batch.
+  const selectedPhotoList = useMemo(
+    () => filteredPhotos.filter((p) => selectedPhotos.has(p.id)),
+    [filteredPhotos, selectedPhotos]
+  );
+
   // Calculate photo counts per category
   const photoCounts = useMemo(() => {
     if (!data?.photos) return {};
@@ -694,7 +718,16 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
           sortBy={sortBy}
           onSortChange={setSortBy}
           isSelectionMode={isSelectionMode}
-          onToggleSelectionMode={() => setIsSelectionMode(!isSelectionMode)}
+          onToggleSelectionMode={() => {
+            // The menu covers the photos on a phone; close it so the guest can
+            // start tapping. Cancelling clears the picks.
+            if (isSelectionMode) {
+              exitSelection();
+            } else {
+              if (isMobile) setSidebarOpen(false);
+              setIsSelectionMode(true);
+            }
+          }}
           selectedCount={selectedPhotos.size}
           onDownloadAll={handleDownloadAll}
           onDownloadSelected={handleDownloadSelected}
@@ -830,6 +863,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
             onSelectionChange={setSelectedPhotos}
             onToggleSelectionMode={() => setIsSelectionMode(!isSelectionMode)}
             showSelectionControls={!showSidebar}
+            onSelectPhotos={allowDownloads ? startSelecting : undefined}
             eventName={event.event_name}
             eventLogo={data?.event?.hero_logo_url || brandingSettings?.logo_url}
             eventDate={event.event_date}
@@ -875,6 +909,16 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
 
         {/* Whole gallery in parts, on phones */}
         <DownloadPartsModal slug={slug} parts={downloadParts} onClose={() => setDownloadParts(null)} />
+
+        {/* Picking a few photos: count + one download button, always in reach */}
+        {isSelectionMode && allowDownloads && (
+          <SelectionBar
+            slug={slug}
+            selected={selectedPhotoList}
+            onExit={exitSelection}
+            onZip={handleDownloadSelected}
+          />
+        )}
 
         {/* Upload Modal */}
         {showUploadModal && (data?.event?.allow_user_uploads || event?.allow_user_uploads) && (

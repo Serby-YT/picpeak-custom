@@ -86,7 +86,9 @@ export const galleryService = {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(url);
+      // Safari (iPhone included) can still be reading the blob after click()
+      // returns; freeing it at once cancels the save. A minute is plenty.
+      setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
     } catch (err) {
       // Fallback: use the view endpoint if direct download fails (e.g., missing original)
       try {
@@ -100,7 +102,7 @@ export const galleryService = {
         document.body.appendChild(link);
         link.click();
         link.remove();
-        window.URL.revokeObjectURL(url);
+        setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
       } catch (fallbackErr) {
         throw fallbackErr;
       }
