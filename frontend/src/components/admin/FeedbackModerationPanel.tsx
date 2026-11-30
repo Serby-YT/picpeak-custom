@@ -120,7 +120,7 @@ export const FeedbackModerationPanel: React.FC<FeedbackModerationPanelProps> = (
                               typeof item.created_at === 'string' 
                                 ? parseISO(item.created_at) 
                                 : new Date(item.created_at), 
-                              'MMM d, h:mm a'
+                              'd MMM, p'
                             )}
                           </span>
                         </div>

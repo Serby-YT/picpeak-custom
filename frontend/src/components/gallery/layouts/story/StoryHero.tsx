@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { ChevronDown } from 'lucide-react';
 import { AuthenticatedImage } from '../../../common';
 import type { Photo } from '../../../../types';
+import { formatDate } from '../../../../utils/dateLocale';
 
 interface StoryHeroProps {
   title: string;
@@ -28,11 +29,7 @@ export const StoryHero: React.FC<StoryHeroProps> = ({
   useCanvasRendering = false
 }) => {
   const formattedDate = date
-    ? new Date(date).toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      })
+    ? formatDate(date, 'PPP')
     : null;
 
   return (

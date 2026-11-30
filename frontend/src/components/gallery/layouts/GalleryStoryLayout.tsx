@@ -19,6 +19,7 @@ import {
 } from './story';
 
 import './GalleryStoryLayout.css';
+import { formatDate } from '../../../utils/dateLocale';
 
 interface PhotosByCategory {
   [categoryName: string]: Photo[];
@@ -176,7 +177,7 @@ export const GalleryStoryLayout: React.FC<GalleryStoryLayoutProps> = ({
       id: `${Date.now()}`,
       author: name || savedIdentity?.name || t('gallery.feedback.anonymous', 'Anonymous'),
       text,
-      date: new Date().toLocaleDateString()
+      date: formatDate(new Date())
     };
 
     setComments(prev => ({

@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { format as dateFnsFormat, formatDistanceToNow as dateFnsFormatDistanceToNow } from 'date-fns';
-import { de, enUS } from 'date-fns/locale';
 import { useQuery } from '@tanstack/react-query';
 import { publicSettingsService } from '../services/publicSettings.service';
+import { getDateLocale, setDateFormatSetting } from '../utils/dateLocale';
 
 // Convert old date format strings to new date-fns format
 const convertDateFormat = (format: string): string => {
@@ -13,7 +13,7 @@ const convertDateFormat = (format: string): string => {
 };
 
 export const useLocalizedDate = () => {
-  const { i18n } = useTranslation();
+  useTranslation(); // re-render when the language changes
   
   // Fetch public settings to get the date format
   const { data: settings } = useQuery({
@@ -23,9 +23,8 @@ export const useLocalizedDate = () => {
     retry: 1, // Only retry once to avoid blocking the UI
   });
   
-  const getLocale = () => {
-    return i18n.language === 'de' ? de : enUS;
-  };
+  setDateFormatSetting(settings?.general_date_format);
+  const getLocale = () => getDateLocale();
   
   const format = (date: Date | string, formatStr?: string) => {
     const dateObj = typeof date === 'string' ? new Date(date) : date;

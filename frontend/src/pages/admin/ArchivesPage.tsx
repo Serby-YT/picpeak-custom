@@ -12,13 +12,14 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
-import { format, parseISO, isValid } from 'date-fns';
+import { parseISO, isValid } from 'date-fns';
 import { toast } from 'react-toastify';
 
 import { Button, Input, Card, Loading } from '../../components/common';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { archiveService } from '../../services/archive.service';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatAppDate } from '../../utils/dateLocale';
 // import { useNavigate } from 'react-router-dom';
 
 export const ArchivesPage: React.FC = () => {
@@ -35,7 +36,7 @@ export const ArchivesPage: React.FC = () => {
     if (!dateString) return '';
     try {
       const date = parseISO(dateString);
-      return isValid(date) ? format(date, formatStr) : '';
+      return isValid(date) ? formatAppDate(date, formatStr) : '';
     } catch {
       return '';
     }
@@ -275,7 +276,7 @@ export const ArchivesPage: React.FC = () => {
                       <div>
                         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{archive.eventName}</p>
                         <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                          {t('archives.eventDateNA').replace('N/A', formatDate(archive.eventDate, 'MMM d, yyyy') || 'N/A')}
+                          {t('archives.eventDateNA').replace('N/A', formatDate(archive.eventDate, 'PP') || 'N/A')}
                         </p>
                       </div>
                     </td>
@@ -284,9 +285,9 @@ export const ArchivesPage: React.FC = () => {
                     </td>
                     <td className="px-6 py-4 text-sm text-neutral-700 dark:text-neutral-300">
                       <div>
-                        <p>{formatDate(archive.archivedAt, 'MMM d, yyyy') || t('archives.processing')}</p>
+                        <p>{formatDate(archive.archivedAt, 'PP') || t('archives.processing')}</p>
                         <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                          {formatDate(archive.archivedAt, 'h:mm a')}
+                          {formatDate(archive.archivedAt, 'p')}
                         </p>
                       </div>
                     </td>

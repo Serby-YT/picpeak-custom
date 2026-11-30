@@ -4,9 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { feedbackService } from '../../services/feedback.service';
 import { toast } from 'react-toastify';
-import { format } from 'date-fns';
 import { Button, Input } from '../common';
 import type { PhotoFeedback } from '../../services/feedback.service';
+import { formatDate } from '../../utils/dateLocale';
 
 interface PhotoCommentsProps {
   photoId: string;
@@ -220,7 +220,7 @@ export const PhotoComments: React.FC<PhotoCommentsProps> = ({
                     {comment.guest_name || t('feedback.anonymous', 'Anonymous')}
                   </span>
                   <span className="text-xs text-muted-theme">
-                    {format(new Date(comment.created_at), 'PP')}
+                    {formatDate(comment.created_at, 'PP')}
                   </span>
                   {comment.is_mine && !comment.is_approved && (
                     <span className="text-xs text-orange-600">

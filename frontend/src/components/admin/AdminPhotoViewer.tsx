@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { X, ChevronLeft, ChevronRight, Download, Trash2, Tag, Calendar, HardDrive, Eye, MousePointer, MessageSquare, Star, Heart, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
-import { format } from 'date-fns';
 import { toast } from 'react-toastify';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -10,6 +9,7 @@ import { feedbackService, type PhotoFeedback, type FeedbackSummary } from '../..
 import { Button } from '../common';
 import { AdminAuthenticatedImage } from './AdminAuthenticatedImage';
 import { AdminAuthenticatedVideo } from './AdminAuthenticatedVideo';
+import { formatDate } from '../../utils/dateLocale';
 
 type AdminFeedbackResponse = {
   feedback: PhotoFeedback[];
@@ -312,7 +312,7 @@ export const AdminPhotoViewer: React.FC<AdminPhotoViewerProps> = ({
                 Uploaded
               </span>
               <p className="text-white">
-                {format(new Date(currentPhoto.uploaded_at), 'MMM d, yyyy h:mm a')}
+                {formatDate(currentPhoto.uploaded_at, 'PP, p')}
               </p>
             </div>
 
@@ -408,7 +408,7 @@ export const AdminPhotoViewer: React.FC<AdminPhotoViewerProps> = ({
                                   {comment.guest_name || 'Anonymous'}
                                 </p>
                                 <p className="text-xs text-neutral-400">
-                                  {format(new Date(comment.created_at), 'MMM d, yyyy h:mm a')}
+                                  {formatDate(comment.created_at, 'PP, p')}
                                 </p>
                               </div>
                               

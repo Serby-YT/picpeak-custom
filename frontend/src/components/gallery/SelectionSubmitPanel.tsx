@@ -5,6 +5,7 @@ import { toast } from 'react-toastify';
 import { Button } from '../common';
 import { feedbackService } from '../../services/feedback.service';
 import { SelectionSubmitModal } from './SelectionSubmitModal';
+import { formatDate } from '../../utils/dateLocale';
 
 interface SelectionSubmitPanelProps {
   slug: string;
@@ -66,7 +67,7 @@ export const SelectionSubmitPanel: React.FC<SelectionSubmitPanelProps> = ({ slug
             {t('gallery.selectionSubmitted', 'Submitted {{count}} photos', { count: submitted.photo_count })}
           </p>
           <p className="text-xs text-muted-theme">
-            {new Date(submitted.submitted_at).toLocaleDateString()}
+            {formatDate(submitted.submitted_at)}
           </p>
           <Button
             variant="outline"

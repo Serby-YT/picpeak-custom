@@ -16,7 +16,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { toast } from 'react-toastify';
-import { format, parseISO } from 'date-fns';
+import { parseISO } from 'date-fns';
 
 import { Button, Card, Loading } from '../../components/common';
 import { AdminAuthenticatedImage } from '../../components/admin/AdminAuthenticatedImage';
@@ -25,6 +25,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { eventsService } from '../../services/events.service';
 import { feedbackService } from '../../services/feedback.service';
 import type { PhotoFeedback, FeedbackAnalytics, FeedbackResponse } from '../../services/feedback.service';
+import { formatDate } from '../../utils/dateLocale';
 
 export const EventFeedbackPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -297,7 +298,7 @@ export const EventFeedbackPage: React.FC = () => {
                               const d = typeof item.created_at === 'string' 
                                 ? parseISO(item.created_at) 
                                 : new Date(item.created_at);
-                              return isNaN(d.getTime()) ? t('common.unknownDate', 'Unknown date') : format(d, 'PPpp');
+                              return isNaN(d.getTime()) ? t('common.unknownDate', 'Unknown date') : formatDate(d, 'PP, p');
                             })()}
                           </p>
                         </div>
@@ -504,7 +505,7 @@ export const EventFeedbackPage: React.FC = () => {
                               const d = typeof comment.created_at === 'string' 
                                 ? parseISO(comment.created_at) 
                                 : new Date(comment.created_at);
-                              return isNaN(d.getTime()) ? t('common.unknownDate', 'Unknown date') : format(d, 'PP');
+                              return isNaN(d.getTime()) ? t('common.unknownDate', 'Unknown date') : formatDate(d, 'PP');
                             })()}
                           </p>
                         </div>

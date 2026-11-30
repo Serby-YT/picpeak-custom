@@ -11,6 +11,7 @@ import { CMSEditor } from '../../components/admin/CMSEditor';
 import { cmsService } from '../../services/cms.service';
 import type { CMSPage as CMSPageType } from '../../services/cms.service';
 import { settingsService, PublicSiteBranding } from '../../services/settings.service';
+import { formatDate } from '../../utils/dateLocale';
 
 export const CMSPage: React.FC = () => {
   const { t } = useTranslation();
@@ -537,7 +538,7 @@ export const CMSPage: React.FC = () => {
                 {!hasUnsavedChanges && lastSaved && (
                   <div className="flex items-center gap-2 text-green-600">
                     <Clock className="w-4 h-4" />
-                    Saved {new Date(lastSaved).toLocaleTimeString()}
+                    Saved {formatDate(lastSaved, 'p')}
                   </div>
                 )}
               </div>
@@ -607,7 +608,7 @@ export const CMSPage: React.FC = () => {
 
             {currentPage?.updated_at && (
               <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-4">
-                {t('cms.lastUpdated')} {new Date(currentPage.updated_at).toLocaleString()}
+                {t('cms.lastUpdated')} {formatDate(currentPage.updated_at, 'P, p')}
               </p>
             )}
           </Card>

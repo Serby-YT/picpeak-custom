@@ -5,6 +5,7 @@ import { toast } from 'react-toastify';
 import { Save, RotateCcw, Code, AlertTriangle, Check } from 'lucide-react';
 import { Button, Card, Loading } from '../common';
 import { cssTemplatesService, CssTemplate } from '../../services/cssTemplates.service';
+import { formatDate } from '../../utils/dateLocale';
 
 export const CssTemplateEditor: React.FC = () => {
   const { t } = useTranslation();
@@ -228,7 +229,7 @@ export const CssTemplateEditor: React.FC = () => {
             {/* Last Updated */}
             {activeTemplate.updated_at && (
               <p className="text-xs text-neutral-400 dark:text-neutral-500 text-right">
-                {t('cssTemplates.lastUpdated', 'Last updated')}: {new Date(activeTemplate.updated_at).toLocaleString()}
+                {t('cssTemplates.lastUpdated', 'Last updated')}: {formatDate(activeTemplate.updated_at, 'P, p')}
               </p>
             )}
           </div>

@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Tablet
 } from 'lucide-react';
-import { format, parseISO } from 'date-fns';
+import { parseISO } from 'date-fns';
 
 import { Button, Card, Loading } from '../../components/common';
 import { useQuery } from '@tanstack/react-query';
@@ -19,6 +19,7 @@ import { adminService } from '../../services/admin.service';
 import { settingsService } from '../../services/settings.service';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../config/api';
+import { formatDate } from '../../utils/dateLocale';
 
 // Map API response to component format
 interface ComponentAnalyticsData {
@@ -216,7 +217,7 @@ export const AnalyticsPage: React.FC = () => {
             key={index}
             className={`flex-1 ${color} rounded-t opacity-70 hover:opacity-100 transition-opacity`}
             style={{ height: `${(item.value / max) * height}px` }}
-            title={`${format(parseISO(item.date), 'MMM d')}: ${item.value}`}
+            title={`${formatDate(parseISO(item.date), 'd MMM')}: ${item.value}`}
           />
         ))}
       </div>

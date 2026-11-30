@@ -24,6 +24,7 @@ import { useDownloadPhoto } from '../../../hooks/useGallery';
 import { toast } from 'react-toastify';
 
 import './GalleryPremiumLayout.css';
+import { formatDate } from '../../../utils/dateLocale';
 
 interface PhotoCardProps {
   photo: Photo;
@@ -322,11 +323,7 @@ export const GalleryPremiumLayout: React.FC<GalleryPremiumLayoutProps> = ({
     }
   }, [allowDownloads, filteredPhotos, slug, downloadPhotoMutation]);
 
-  const formattedDate = eventDate ? new Date(eventDate).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: '2-digit'
-  }) : null;
+  const formattedDate = eventDate ? formatDate(eventDate, 'PPP') : null;
 
   if (photos.length === 0) {
     return (

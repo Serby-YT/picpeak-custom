@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Mail, MessageSquare, User } from 'lucide-react';
 import { Card } from '../common';
 import { adminService } from '../../services/admin.service';
+import { formatDate } from '../../utils/dateLocale';
 
 interface EventSelectionsPanelProps {
   eventId: number;
@@ -57,7 +58,7 @@ const SelectionRow: React.FC<{ eventId: number; selectionId: number; guestName: 
             {t('events.selectionPhotoCount', '{{count}} photos', { count: photoCount })}
           </span>
           <span className="text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-            {new Date(submittedAt).toLocaleDateString()}
+            {formatDate(submittedAt)}
           </span>
         </div>
       </button>

@@ -17,6 +17,7 @@ import { toast } from 'react-toastify';
 
 import { Button, Input, Card, Loading } from '../../components/common';
 import { api } from '../../config/api';
+import { formatDate } from '../../utils/dateLocale';
 
 interface InvitationValidation {
   valid: boolean;
@@ -244,14 +245,7 @@ export const AcceptInvitePage: React.FC = () => {
   // Format expiration date
   const formatExpirationDate = (dateString: string): string => {
     try {
-      const date = new Date(dateString);
-      return date.toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      return formatDate(dateString, 'PPP, p') || dateString;
     } catch {
       return dateString;
     }
