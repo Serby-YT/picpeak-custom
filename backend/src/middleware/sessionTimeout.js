@@ -134,6 +134,25 @@ async function sessionTimeoutMiddleware(req, res, next) {
   }
 }
 
+/**
+ * Would sessionTimeoutMiddleware reject this token? Read-only: it never
+ * records activity, so a status check cannot keep an idle session alive.
+ *
+ * /api/auth/session must give the same answer as the middleware. When it
+ * didn't, an idle-expired token was reported valid, the login page sent the
+ * admin to the dashboard, every /api/admin call came back SESSION_TIMEOUT,
+ * and the two pages bounced off each other ("session expired" loop, 2026-12-01).
+ */
+async function isSessionTimedOut(token, decoded) {
+  const now = Date.now();
+  const timeout = await getSessionTimeout();
+  const lastActivity = sessions.get(token);
+  if (lastActivity) {
+    return now - lastActivity > timeout;
+  }
+  return now - (decoded?.iat || 0) * 1000 > timeout;
+}
+
 // Function to end a session
 function endSession(token) {
   sessions.delete(token);
@@ -156,5 +175,6 @@ function getActiveSessions() {
 module.exports = { 
   sessionTimeoutMiddleware, 
   endSession,
-  getActiveSessions 
+  isSessionTimedOut,
+  getActiveSessions
 };

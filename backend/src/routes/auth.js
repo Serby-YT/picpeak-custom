@@ -12,7 +12,7 @@ const {
   checkSuspiciousActivity,
   getGenericAuthError
 } = require('../utils/authSecurity');
-const { endSession } = require('../middleware/sessionTimeout');
+const { endSession, isSessionTimedOut } = require('../middleware/sessionTimeout');
 const { resolveAdminToken } = require('../middleware/auth');
 const { timingSafeEqualStr } = require('../utils/timingSafe');
 const logger = require('../utils/logger');
@@ -397,6 +397,16 @@ router.get('/session', async (req, res) => {
 
       if (!result.ok) {
         return res.json({ valid: false, error: result.body.error, code: result.body.code });
+      }
+
+      // The idle timeout lives in its own middleware on /api/admin. Ask it
+      // too, or a token idle past the limit reads "valid" here while every
+      // admin call rejects it. The token can never work again (its session
+      // is gone and it was issued before the limit), so drop the cookie.
+      if (await isSessionTimedOut(adminToken, result.decoded)) {
+        endSession(adminToken);
+        clearAdminAuthCookie(res);
+        return res.json({ valid: false, error: 'Session expired', code: 'SESSION_TIMEOUT' });
       }
 
       const now = Date.now() / 1000;
