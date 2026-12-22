@@ -1266,8 +1266,17 @@ router.post('/bulk-archive', adminAuth, requirePermission('events.archive'), [
   }
 });
 
+// The id becomes part of the uploaded file's name before the handler runs, so
+// anything but a plain number (e.g. an encoded ../) is refused up front.
+function requireNumericEventId(req, res, next) {
+  if (!/^[1-9]\d*$/.test(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid event id' });
+  }
+  next();
+}
+
 // Upload event custom logo
-router.post('/:id/logo', adminAuth, requirePermission('events.edit'), eventLogoUpload.single('logo'), async (req, res) => {
+router.post('/:id/logo', adminAuth, requirePermission('events.edit'), requireNumericEventId, eventLogoUpload.single('logo'), async (req, res) => {
   try {
     const { id } = req.params;
 

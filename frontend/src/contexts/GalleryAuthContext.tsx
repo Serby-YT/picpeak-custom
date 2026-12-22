@@ -9,6 +9,7 @@ import { looksLikeShareToken } from '../utils/shareToken';
 import {
   clearActiveGallerySlug,
   clearGalleryToken,
+  getGalleryToken,
   setActiveGallerySlug,
   storeGalleryToken,
 } from '../utils/galleryAuthStorage';
@@ -296,11 +297,14 @@ export const GalleryAuthProvider: React.FC<GalleryAuthProviderProps> = ({ childr
 
   const logout = () => {
     const currentSlug = routeInfo.slug;
+    // Read before clearing: the server has to be told which session to end, and
+    // the cookies may already belong to another tab.
+    const token = currentSlug ? getGalleryToken(currentSlug) : null;
     if (currentSlug) {
       sessionStorage.removeItem(`gallery_event_${currentSlug}`);
       clearGalleryToken(currentSlug);
     }
-    authService.galleryLogout(currentSlug || undefined);
+    authService.galleryLogout(currentSlug || undefined, token);
     setIsAuthenticated(false);
     setEvent(null);
     clearActiveGallerySlug();

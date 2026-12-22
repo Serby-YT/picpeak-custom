@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { db } = require('../database/db');
 const { formatBoolean } = require('../utils/dbCompat');
 const { getGalleryTokenFromRequest } = require('../utils/tokenUtils');
+const { isGalleryTokenRevoked } = require('../utils/tokenRevocation');
 const logger = require('../utils/logger');
 
 async function photoAuth(req, res, next) {
@@ -41,7 +42,7 @@ async function photoAuth(req, res, next) {
         }
 
         // Check if it's a gallery token
-        if (decoded.type === 'gallery') {
+        if (decoded.type === 'gallery' && !(await isGalleryTokenRevoked(token))) {
           // For thumbnails, we need to verify the token is for a valid event
           if (!eventSlug) {
             // Resolve the token's event (by id, or legacy slug fallback)...

@@ -15,6 +15,7 @@ const {
 const { endSession, isSessionTimedOut } = require('../middleware/sessionTimeout');
 const { resolveAdminToken } = require('../middleware/auth');
 const { timingSafeEqualStr } = require('../utils/timingSafe');
+const { revokeGalleryToken, isGalleryTokenRevoked } = require('../utils/tokenRevocation');
 const logger = require('../utils/logger');
 const {
   setAdminAuthCookie,
@@ -23,6 +24,9 @@ const {
   clearGalleryAuthCookies,
   getAdminTokenFromRequest,
   getGalleryTokenFromRequest,
+  GALLERY_COOKIE_NAME,
+  GALLERY_COOKIE_PREFIX,
+  sanitizeSlugForCookie,
 } = require('../utils/tokenUtils');
 const { getEventShareToken, resolveShareIdentifier } = require('../services/shareLinkService');
 const { getClientIp } = require('../utils/requestIp');
@@ -372,8 +376,22 @@ router.post('/gallery/share-login', [
 // Gallery logout to clear cookies
 router.post('/gallery/logout', async (req, res) => {
   try {
-    const { slug } = req.body || {};
+    const slug = typeof req.body?.slug === 'string' ? req.body.slug : undefined;
     clearGalleryAuthCookies(res, slug);
+
+    // The browser may hold this gallery's token in its own cookie, in the shared
+    // one, or in the header (which carries the admin token while an admin is
+    // signed in). revokeGalleryToken skips the ones that are not for this gallery.
+    const cookies = req.cookies || {};
+    const candidates = new Set([
+      getGalleryTokenFromRequest(req, slug),
+      cookies[GALLERY_COOKIE_NAME],
+      slug ? cookies[`${GALLERY_COOKIE_PREFIX}${sanitizeSlugForCookie(slug)}`] : undefined
+    ]);
+    for (const token of candidates) {
+      if (token) await revokeGalleryToken(token, slug);
+    }
+
     res.json({ message: 'Logged out successfully' });
   } catch (error) {
     logger.error('Gallery logout error:', error);
@@ -431,6 +449,10 @@ router.get('/session', async (req, res) => {
         algorithms: ['HS256'],
         issuer: 'picpeak-auth'
       });
+
+      if (decoded.type === 'gallery' && await isGalleryTokenRevoked(galleryToken)) {
+        return res.json({ valid: false, error: 'Invalid or expired token' });
+      }
 
       const now = Date.now() / 1000;
       const remainingTime = Math.max(0, decoded.exp - now);

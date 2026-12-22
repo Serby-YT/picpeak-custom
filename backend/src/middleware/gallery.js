@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const { db, withRetry } = require('../database/db');
 const { formatBoolean } = require('../utils/dbCompat');
 const { getGalleryTokenFromRequest } = require('../utils/tokenUtils');
+const { isGalleryTokenRevoked } = require('../utils/tokenRevocation');
 const logger = require('../utils/logger');
 
 // Middleware to verify gallery access
@@ -41,6 +42,11 @@ async function verifyGalleryAccess(req, res, next) {
     // carry a matching eventId.
     if (decoded.type !== 'gallery') {
       return res.status(403).json({ error: 'Invalid token type for gallery access' });
+    }
+
+    // Signed out: a copy of the token must not keep working until it expires.
+    if (await withRetry(() => isGalleryTokenRevoked(token))) {
+      return res.status(401).json({ error: 'Session has been signed out' });
     }
 
     // If we have a slug in the URL params or from pre-middleware, verify it matches

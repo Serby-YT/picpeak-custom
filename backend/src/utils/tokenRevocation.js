@@ -3,6 +3,8 @@
  * Provides ability to invalidate tokens before expiration
  */
 
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const { db } = require('../database/db');
 const logger = require('./logger');
 
@@ -73,6 +75,55 @@ async function isTokenRevoked(decodedToken) {
 }
 
 /**
+ * Gallery tokens carry no user id or jti, so the id-based functions above
+ * cannot tell two visitors apart. They are identified by a hash of the token.
+ */
+function galleryTokenId(token) {
+  return `gallery:${crypto.createHash('sha256').update(token).digest('hex')}`;
+}
+
+/**
+ * End one visitor's gallery session, so a copy of the token stops working too.
+ * Ignores anything that is not a valid gallery token, and a token that belongs
+ * to a different gallery than the one being signed out of.
+ * @param {string} token - Gallery JWT
+ * @param {string} [slug] - Gallery being signed out of
+ * @returns {boolean} - True if the token is now revoked
+ */
+async function revokeGalleryToken(token, slug) {
+  let decoded;
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+  } catch {
+    return false; // expired or forged: it opens nothing, so nothing to revoke
+  }
+  if (decoded.type !== 'gallery' || !decoded.exp) return false;
+  if (slug && decoded.eventSlug !== slug) return false;
+
+  await db('revoked_tokens')
+    .insert({
+      token_id: galleryTokenId(token),
+      token_type: 'gallery',
+      revoked_at: new Date().toISOString(),
+      expires_at: new Date(decoded.exp * 1000).toISOString(),
+      reason: 'gallery_logout'
+    })
+    .onConflict('token_id')
+    .ignore();
+  return true;
+}
+
+/**
+ * Database errors are thrown on purpose: callers must refuse access then.
+ */
+async function isGalleryTokenRevoked(token) {
+  const row = await db('revoked_tokens')
+    .where('token_id', galleryTokenId(token))
+    .first('id');
+  return Boolean(row);
+}
+
+/**
  * Revoke all tokens for a user
  * @param {number} userId - User ID
  * @param {string} reason - Reason for revocation
@@ -127,6 +178,8 @@ function initializeRevocationCleanup() {
 module.exports = {
   revokeToken,
   isTokenRevoked,
+  revokeGalleryToken,
+  isGalleryTokenRevoked,
   revokeAllUserTokens,
   cleanupExpiredRevocations,
   initializeRevocationCleanup

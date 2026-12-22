@@ -54,9 +54,13 @@ export const authService = {
     return normalizeGalleryResponse(response.data);
   },
 
-  async galleryLogout(slug?: string | null) {
+  async galleryLogout(slug?: string | null, token?: string | null) {
     try {
-      await api.post('/auth/gallery/logout', { slug });
+      await api.post(
+        '/auth/gallery/logout',
+        { slug },
+        token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+      );
     } catch (err) {
       // Ignore; cookie will naturally expire if removal fails
     }

@@ -123,8 +123,9 @@ async function recordAction(identifier, eventId, actionType) {
 function feedbackRateLimit(actionType) {
   return async (req, res, next) => {
     try {
-      // Extract event ID from params, body or event object (set by verifyGalleryAccess)
-      const eventId = req.params.eventId || req.body?.event_id || req.event?.id;
+      // Only the event verifyGalleryAccess resolved from the token counts. An id
+      // taken from the request let a visitor pick a fresh counter every time.
+      const eventId = req.event?.id;
       if (!eventId) {
         return res.status(400).json({ error: 'Event ID required' });
       }
