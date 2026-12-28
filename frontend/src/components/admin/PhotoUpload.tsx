@@ -232,7 +232,9 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
               if (result.errors.length > 0) throw new Error(result.errors[0].error);
               stored = true;
             } catch (error) {
-              if (route.direct) throw error;
+              // 400: the stricter check of whole files; in pieces it may still pass
+              const status = (error as { response?: { status?: number } }).response?.status;
+              if (route.direct && status !== 400) throw error;
             }
           }
           if (!stored) {

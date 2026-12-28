@@ -772,11 +772,15 @@ async function startServer() {
     // Start database backup service
     await startScheduledBackups();
     
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
       logger.info(`Server running on port ${PORT}`);
       logger.info(`Admin interface: ${process.env.ADMIN_URL || 'http://localhost:3000'}`);
       logger.info(`Frontend: ${process.env.FRONTEND_URL || 'http://localhost:3001'}`);
     });
+
+    // A whole film in one request takes longer than Node's 5 minute default, which
+    // cuts the connection however well it is going
+    server.requestTimeout = 60 * 60 * 1000;
   } catch (error) {
     logger.error('Failed to start server:', error);
     process.exit(1);

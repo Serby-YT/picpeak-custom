@@ -117,6 +117,7 @@ const uploadTimeout = (timeout = 300000) => { // 5 minutes default
 const whileUploading = (req, res, next) => {
   const done = imageDerivativeQueue.uploadStarted();
   res.on('close', done);
+  if (res.closed) done(); // left while the login was being checked
   next();
 };
 
