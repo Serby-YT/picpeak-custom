@@ -102,10 +102,12 @@ const SaveToPhotos: React.FC<{ slug: string; photos: Photo[] }> = ({ slug, photo
     <Section title={t('gallery.saveToPhotos')} hint={t('gallery.saveToPhotosHint')}>
       {(job.savedCount > 0 || job.phase !== 'idle') && (
         <div className="mb-3">
-          <div className="h-1.5 rounded-full bg-black/10 overflow-hidden">
+          <div className="h-1.5 rounded-full overflow-hidden"
+            style={{ backgroundColor: 'var(--color-surface-border)' }}
+          >
             <div
-              className="h-full bg-primary-600 rounded-full transition-[width] duration-300"
-              style={{ width: `${percent}%` }}
+              className="h-full rounded-full transition-[width] duration-300"
+              style={{ width: `${percent}%`, backgroundColor: 'var(--color-text)' }}
             />
           </div>
           <p className="text-xs text-muted-theme mt-1.5 tabular-nums" aria-live="polite">
@@ -115,22 +117,22 @@ const SaveToPhotos: React.FC<{ slug: string; photos: Photo[] }> = ({ slug, photo
       )}
 
       {job.phase === 'idle' && (
-        <Button variant="primary" className="w-full min-h-[44px]" onClick={job.start} leftIcon={<Images className="w-4 h-4" />}>
+        <Button variant="primary" className="gallery-sheet-primary w-full min-h-[44px]" onClick={job.start} leftIcon={<Images className="w-4 h-4" />}>
           {job.savedCount > 0 ? t('gallery.saveToPhotosContinue') : t('gallery.saveToPhotosStart')}
         </Button>
       )}
       {job.phase === 'fetching' && (
-        <Button variant="primary" className="w-full min-h-[44px]" disabled leftIcon={<Loader2 className="w-4 h-4 animate-spin" />}>
+        <Button variant="primary" className="gallery-sheet-primary w-full min-h-[44px]" disabled leftIcon={<Loader2 className="w-4 h-4 animate-spin" />}>
           {t('gallery.selectionPreparing', { done: job.fetched, total: job.batchSize })}
         </Button>
       )}
       {job.phase === 'ready' && (
-        <Button variant="primary" className="w-full min-h-[44px]" onClick={job.share} leftIcon={<Download className="w-4 h-4" />}>
+        <Button variant="primary" className="gallery-sheet-primary w-full min-h-[44px]" onClick={job.share} leftIcon={<Download className="w-4 h-4" />}>
           {t('gallery.saveToPhotosBatch', { count: job.batchSize })}
         </Button>
       )}
       {job.phase === 'error' && (
-        <Button variant="primary" className="w-full min-h-[44px]" onClick={job.retry}>
+        <Button variant="primary" className="gallery-sheet-primary w-full min-h-[44px]" onClick={job.retry}>
           {t('gallery.saveToPhotosRetry')}
         </Button>
       )}
@@ -166,18 +168,18 @@ const OpenInBrowser: React.FC<{ slug: string; ios: boolean }> = ({ slug, ios }) 
 
   return (
     <Section title={t('gallery.zipTitle')} hint={t('gallery.openInBrowserHint')}>
-      <div className="flex gap-2">
+      <div className="flex flex-col gap-2">
         <a
           href={externalBrowserHref(link, ios)}
           onClick={() => analyticsService.track('open_in_browser', { gallery: slug, ios })}
-          className="btn btn-primary btn-md flex-1 min-h-[44px] inline-flex items-center justify-center"
+          className="btn btn-primary btn-md gallery-sheet-primary w-full min-h-[44px] inline-flex items-center justify-center"
         >
           <ExternalLink className="w-4 h-4 mr-2" aria-hidden="true" />
           {ios ? t('gallery.openInSafari') : t('gallery.openInBrowser')}
         </a>
         <Button
           variant="outline"
-          className="min-h-[44px]"
+          className="w-full min-h-[44px]"
           onClick={copy}
           leftIcon={copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
         >
@@ -265,7 +267,7 @@ const ZipParts: React.FC<{ slug: string; inApp: boolean }> = ({ slug, inApp }) =
               <Button
                 variant={isStarted ? 'ghost' : 'primary'}
                 size="sm"
-                className="min-h-[44px]"
+                className={`min-h-[44px] ${isStarted ? '' : 'gallery-sheet-primary'}`}
                 onClick={() => startPart(part.index)}
                 leftIcon={<Download className="w-4 h-4" />}
               >

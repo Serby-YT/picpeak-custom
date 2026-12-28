@@ -671,6 +671,14 @@
   background-color: rgba(247, 245, 241, 0.1);
 }
 
+/* Main buttons on the Download All sheet: text colour on surface colour, so they
+   follow each gallery's theme instead of the app's default blue. */
+.gallery-sheet-primary,
+.gallery-sheet-primary:hover {
+  background-color: var(--color-text);
+  color: var(--color-surface);
+}
+
 /* One photo being saved: same bar, above the photo viewer it is tapped from. */
 .gallery-save-bar {
   z-index: 60;

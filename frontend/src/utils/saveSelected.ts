@@ -24,6 +24,9 @@ export const FILES_LIMIT = 20;
 // A file held for the share sheet sits in memory; a long film does not fit.
 export const SHARE_FILE_MAX_BYTES = 200 * 1024 * 1024;
 export const SHARE_BATCH_MAX_BYTES = 120 * 1024 * 1024;
+// Up to here a phone gets one ZIP; the server cuts bigger galleries into parts of
+// this size (PART_TARGET_BYTES), a little below it to allow for the ZIP's own bytes.
+export const SINGLE_ZIP_MAX_BYTES = 1000 * 1024 * 1024;
 // Photos fetched side by side. More does not help: three already fill a phone's connection.
 const FETCH_AT_ONCE = 3;
 

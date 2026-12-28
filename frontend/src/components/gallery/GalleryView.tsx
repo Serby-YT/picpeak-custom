@@ -24,7 +24,7 @@ import { galleryService } from '../../services/gallery.service';
 import { DownloadAllSheet } from './DownloadAllSheet';
 import { PhotoSaveBar } from './PhotoSaveBar';
 import { SelectionBar } from './SelectionBar';
-import { detectSaveEnvironment } from '../../utils/saveSelected';
+import { bytesOf, detectSaveEnvironment, SINGLE_ZIP_MAX_BYTES } from '../../utils/saveSelected';
 import { clearDownloadMarker, wantsDownloadSheet } from '../../utils/openInBrowser';
 import { useWatermarkSettings } from '../../hooks/useWatermarkSettings';
 import { useGalleryCustomCss } from '../../hooks/useGalleryCustomCss';
@@ -468,8 +468,11 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
     }
 
     // A phone gets a choice, straight away: Photos, ZIP parts, or the way out of
-    // an app's browser that cannot save files. A computer just gets the ZIP.
-    if (detectSaveEnvironment().touch) {
+    // an app's browser that cannot save files. Where there is nothing to choose,
+    // on a computer or for a small gallery on Android, the ZIP just starts.
+    const env = detectSaveEnvironment();
+    const bytes = downloadList.reduce((sum, p) => sum + bytesOf(p), 0);
+    if (env.touch && (env.ios || env.inApp || bytes > SINGLE_ZIP_MAX_BYTES)) {
       setShowDownloadSheet(true);
     } else {
       downloadAllMutation.mutate(slug);
