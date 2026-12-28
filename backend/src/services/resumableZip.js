@@ -28,6 +28,9 @@ const MAX_ENTRIES = 0xFFFF;
 const ZIP64_OFFSET_EXTRA = 12;
 const ZIP64_END_BYTES = 76;
 
+// Big bites from the disk: 64KB at a time (the default) left a fifth of the speed unused
+const READ_CHUNK_BYTES = 1024 * 1024;
+
 // Archives are split well below the 4GB ZIP32 ceiling
 const PART_TARGET_BYTES = 1024 * 1024 * 1024;
 const PART_MAX_BYTES = 3.5 * 1024 * 1024 * 1024;
@@ -244,7 +247,7 @@ async function writeRange(layout, start, end, out, isAborted = () => false) {
       // Whole file read from its first byte: its CRC comes for free on the way
       const wholeFile = from === 0 && to === segment.length - 1;
       let crc = 0;
-      const stream = fs.createReadStream(segment.file.filePath, { start: from, end: to });
+      const stream = fs.createReadStream(segment.file.filePath, { start: from, end: to, highWaterMark: READ_CHUNK_BYTES });
       try {
         for await (const chunk of stream) {
           if (isAborted()) return;
