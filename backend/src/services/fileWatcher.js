@@ -66,6 +66,18 @@ async function processNewPhoto(filePath) {
   const event = await db('events').where({ slug: eventSlug, is_active: formatBoolean(true) }).first();
   if (!event) return;
   
+  // Known already? Asked before any picture work: at every start the watcher
+  // reports each existing file as new, and used to rebuild all their thumbnails.
+  // By path first, because a file need not be called what the photo is called.
+  const existingPhoto = await db('photos')
+    .where({ event_id: event.id })
+    .andWhere((q) => q.where({ path: relativePath }).orWhere({ filename }))
+    .first();
+  if (existingPhoto) {
+    logger.debug(`Photo already exists: ${relativePath}`);
+    return;
+  }
+
   // Get file stats
   const stats = await fs.stat(filePath);
   
@@ -81,27 +93,18 @@ async function processNewPhoto(filePath) {
   const relativeThumbPath = thumbnailPath; // thumbnailPath is already relative to storage root
   const mimeType = detectedMime || (isVideo ? 'video/mp4' : 'image/jpeg');
   
-  // Check if photo already exists
-  const existingPhoto = await db('photos')
-    .where({ event_id: event.id, filename: path.basename(filePath) })
-    .first();
-  
-  if (!existingPhoto) {
-    // Add to database
-    await db('photos').insert({
-      event_id: event.id,
-      filename: path.basename(filePath),
-      path: relativePath,
-      thumbnail_path: relativeThumbPath,
-      type: isVideo ? 'video' : photoType,
-      size_bytes: stats.size,
-      mime_type: mimeType
-    });
-    
-    logger.info(`Added new photo: ${relativePath}`);
-  } else {
-    logger.debug(`Photo already exists: ${relativePath}`);
-  }
+  await db('photos').insert({
+    event_id: event.id,
+    filename,
+    original_filename: filename,
+    path: relativePath,
+    thumbnail_path: relativeThumbPath,
+    type: isVideo ? 'video' : photoType,
+    size_bytes: stats.size,
+    mime_type: mimeType
+  });
+
+  logger.info(`Added new photo: ${relativePath}`);
 }
 
 async function removePhoto(filePath) {

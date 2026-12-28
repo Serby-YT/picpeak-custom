@@ -348,9 +348,9 @@ router.get('/:slug/secure-download/:photoId/:token',
         'download'
       );
 
+      res.attachment(photo.filename); // also right for names with ă or quotes
       res.set({
         'Content-Type': photo.mime_type || 'image/jpeg',
-        'Content-Disposition': `attachment; filename="${photo.filename}"`,
         'Content-Length': fileBuffer.length,
         'X-Download-Protected': 'true'
       });

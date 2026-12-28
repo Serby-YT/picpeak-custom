@@ -20,7 +20,7 @@ const { ensureThumbnail, ensureThumbnailAtWidth, ensureHeroImage, ensureHeroAtWi
 const { timingSafeEqualStr } = require('../utils/timingSafe');
 
 // Bump to make every visitor's browser fetch gallery tiles again.
-const THUMBNAIL_CACHE_VERSION = 2;
+const THUMBNAIL_CACHE_VERSION = 3;
 
 // Get storage path from environment or default
 const getStoragePath = () => process.env.STORAGE_PATH || path.join(__dirname, '../../../storage');
@@ -532,9 +532,9 @@ router.get('/:slug/download/:photoId', verifyGalleryAccess, async (req, res) => 
       };
       const watermarkedBuffer = await watermarkService.applyWatermark(filePath, effectiveSettings);
 
+      res.attachment(photo.filename); // also right for names with ă or quotes
       res.set({
         'Content-Type': photo.mime_type || 'image/jpeg',
-        'Content-Disposition': `attachment; filename="${photo.filename}"`,
         'Content-Length': watermarkedBuffer.length
       });
 
@@ -1556,6 +1556,7 @@ router.post('/:eventId/upload', verifyGalleryAccess, async (req, res) => {
 
     const upload = multer({
       dest: tempUploadDir,
+      defParamCharset: 'utf8',
       limits: {
         fileSize: 50 * 1024 * 1024, // 50MB
         files: 10 // Max 10 files at once

@@ -168,11 +168,12 @@ class PhotosService {
   async completeChunkedUpload(
     eventId: number,
     uploadId: string,
-    categoryId?: number | null
+    categoryId?: number | null,
+    onConflict?: 'skip' | 'replace' | 'add'
   ): Promise<{ success: boolean; uploaded: number; photos: AdminPhoto[] }> {
     const response = await api.post(
       `/admin/photos/${eventId}/chunked-upload/${uploadId}/complete`,
-      { category_id: categoryId }
+      { category_id: categoryId, on_conflict: onConflict }
     );
     return response.data;
   }
@@ -185,7 +186,8 @@ class PhotosService {
     eventId: number,
     file: File,
     categoryId?: number | null,
-    onProgress?: (progress: number) => void
+    onProgress?: (progress: number) => void,
+    onConflict?: 'skip' | 'replace' | 'add'
   ): Promise<AdminPhoto[]> {
     // Initialize upload
     const { uploadId, expectedChunks } = await this.initChunkedUpload(
@@ -216,7 +218,7 @@ class PhotosService {
       }
 
       // Complete upload
-      const result = await this.completeChunkedUpload(eventId, uploadId, categoryId);
+      const result = await this.completeChunkedUpload(eventId, uploadId, categoryId, onConflict);
       return result.photos;
     } catch (error) {
       // Abort on error

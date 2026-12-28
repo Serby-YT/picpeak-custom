@@ -7,7 +7,7 @@ const { adminAuth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permissions');
 const { ensureThumbnail, extractCaptureDate } = require('../services/imageProcessor');
 const { isVideoMimeType } = require('../services/videoProcessor');
-const { generatePhotoFilename } = require('../utils/filenameSanitizer');
+const { checkExisting, filesSafeToDelete, storeUpload } = require('../services/photoIntake');
 const { escapeLikePattern } = require('../utils/sqlSecurity');
 const { validateUploadedFiles } = require('../middleware/uploadValidation');
 const { getMaxFilesPerUpload, getAllowedMimeTypes } = require('../services/uploadSettings');
@@ -15,6 +15,7 @@ const { processUploadedPhotos } = require('../services/photoProcessor');
 const chunkedUpload = require('../services/chunkedUploadService');
 const watermarkGeneratorService = require('../services/watermarkGeneratorService');
 const imageDerivativeQueue = require('../services/imageDerivativeQueue');
+const { resolvePhotoFilePath } = require('../services/photoResolver');
 const router = express.Router();
 
 // Get storage path from environment or default
@@ -24,27 +25,18 @@ const getStoragePath = () => process.env.STORAGE_PATH || path.join(__dirname, '.
 // IMPORTANT: Using synchronous functions to prevent file corruption
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    console.log('Multer destination called for file:', file.originalname);
-    const { eventId } = req.params;
-    
-    // We'll validate the event exists in the route handler
-    // For now, just create a temp destination
-    const tempPath = path.join(getStoragePath(), 'temp', `upload_${Date.now()}_${Math.random().toString(36).substring(7)}`);
-    
-    // Create directory synchronously
-    require('fs').mkdirSync(tempPath, { recursive: true });
-    console.log('Temp destination path:', tempPath);
-    
-    // Store temp path for cleanup
-    req.tempUploadPath = tempPath;
-    
+    // One folder per request: a folder per file left all but the last behind
+    if (!req.tempUploadPath) {
+      req.tempUploadPath = path.join(getStoragePath(), 'temp', `upload_${Date.now()}_${Math.random().toString(36).substring(7)}`);
+      require('fs').mkdirSync(req.tempUploadPath, { recursive: true });
+    }
+    const tempPath = req.tempUploadPath;
+
     cb(null, tempPath);
   },
   filename: (req, file, cb) => {
-    console.log('Multer filename called for file:', file.originalname);
     // Use a simple temporary filename
     const tempName = `temp_${Date.now()}_${Math.round(Math.random() * 1E9)}${path.extname(file.originalname)}`;
-    console.log('Temp filename:', tempName);
     cb(null, tempName);
   }
 });
@@ -57,6 +49,7 @@ const { validateFileType, createFileUploadValidator } = require('../utils/fileSe
 // callback can read them synchronously.
 const upload = multer({
   storage: storage,
+  defParamCharset: 'utf8', // file names arrive as UTF-8; the default garbles ă, ș, ț
   limits: {
     fileSize: 10 * 1024 * 1024 * 1024, // 10GB limit per file to support large videos
     files: 2000, // Hard safety ceiling; actual limit enforced dynamically
@@ -133,6 +126,9 @@ router.post('/:eventId/upload', adminAuth, requirePermission('photos.upload'), u
   upload.array('photos', maxFilesPerUpload)(req, res, (err) => {
     if (err) {
       console.error('Multer error:', err);
+      if (req.tempUploadPath) {
+        fs.rm(req.tempUploadPath, { recursive: true, force: true }).catch(() => {});
+      }
       if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') {
           return res.status(400).json({ error: 'File too large. Maximum size is 10GB per file.' });
@@ -190,15 +186,13 @@ router.post('/:eventId/upload', adminAuth, requirePermission('photos.upload'), u
     const rawParsed = category_id ? parseInt(category_id, 10) : NaN;
     const parsedCategoryId = !isNaN(rawParsed) ? rawParsed : null;
 
-    // Determine photo type and category name
+    // Determine photo type
     let photoType = 'individual'; // default
-    let categoryName = 'individual';
 
     // Look up the actual category from database if provided
     if (parsedCategoryId && !isNaN(parsedCategoryId)) {
       const category = await db('photo_categories').where({ id: parsedCategoryId }).first();
       if (category) {
-        categoryName = category.slug || category.name.toLowerCase().replace(/\s+/g, '_');
         // Use category slug for type determination
         if (category.slug === 'collage' || category.slug === 'collages') {
           photoType = 'collage';
@@ -207,201 +201,64 @@ router.post('/:eventId/upload', adminAuth, requirePermission('photos.upload'), u
     } else if (category_id === 'collage') {
       // For backwards compatibility, accept string values
       photoType = 'collage';
-      categoryName = 'collages';
     }
     
-    // Create final destination directory
-    const finalDestPath = path.join(getStoragePath(), 'events/active', event.slug);
-    await fs.mkdir(finalDestPath, { recursive: true });
-    
+    // A different file under a known name: the upload page asked what to do
+    const onConflict = ['skip', 'replace'].includes(req.body.on_conflict) ? req.body.on_conflict : 'add';
+
     const uploadedPhotos = [];
+    const skippedPhotos = [];
     const errors = [];
-    
-    // Process files in batches to optimize database operations
-    const BATCH_SIZE = 25; // Increased batch size for better performance with large uploads
-    
-    for (let i = 0; i < req.files.length; i += BATCH_SIZE) {
-      const batch = req.files.slice(i, i + BATCH_SIZE);
-      
-      // Start a single transaction for the batch
-      const trx = await db.transaction();
-      
+    const rebuild = new Map();
+
+    for (const file of req.files) {
       try {
-        // Get initial counter for this batch based on photo type
-        const existingCount = await trx('photos')
-          .where({ event_id: eventId, type: photoType })
-          .count('id as count')
-          .first();
-        let batchCounter = (parseInt(existingCount.count) || 0) + 1;
-        
-        const batchPhotos = [];
-        const fileRenameOperations = []; // Store rename operations to do after commit
-        
-        // First pass: prepare data and move files from temp to final location
-        for (let fileIndex = 0; fileIndex < batch.length; fileIndex++) {
-          const file = batch[fileIndex];
-          const counter = batchCounter + fileIndex;
-          const tempPath = file.path; // Original temp path
-          
-          try {
-            // Verify file is complete before processing
-            const tempStats = await fs.stat(tempPath);
-            if (tempStats.size === 0) {
-              throw new Error('File is empty - upload may have been interrupted');
-            }
-            
-            // Generate new filename
-            const extension = path.extname(file.originalname);
-            const newFilename = generatePhotoFilename(
-              event.event_name,
-              categoryName,
-              counter,
-              extension
-            );
-            
-            // Calculate final path
-            const finalPath = path.join(finalDestPath, newFilename);
-            const storagePath = getStoragePath();
-            const relativePath = path.relative(path.join(storagePath, 'events/active'), finalPath);
-
-            // Extract capture date from EXIF metadata
-            let capturedAt = null;
-            try {
-              capturedAt = await extractCaptureDate(tempPath);
-            } catch (exifError) {
-              // Non-fatal - just log and continue without capture date
-              console.log(`Could not extract EXIF date for ${file.originalname}`);
-            }
-
-            // Determine media type
-            const isVideo = isVideoMimeType(file.mimetype);
-            const mediaType = isVideo ? 'video' : 'image';
-
-            // Prepare photo data for batch insert
-            const photoData = {
-              event_id: parseInt(eventId),
-              filename: newFilename,
-              original_filename: file.originalname, // Preserve original filename for Lightroom export
-              path: relativePath,
-              thumbnail_path: null, // Will generate after successful commit
-              type: photoType,
-              category_id: parsedCategoryId, // Save the selected category
-              size_bytes: tempStats.size, // Use actual file size from stat
-              captured_at: capturedAt, // EXIF capture date (if available)
-              media_type: mediaType,
+        // Extract capture date from EXIF metadata
+        const capturedAt = await extractCaptureDate(file.path).catch(() => null);
+        const result = await storeUpload(
+          event,
+          { tempPath: file.path, name: file.originalname },
+          {
+            onConflict,
+            fields: { type: photoType, category_id: parsedCategoryId },
+            refreshed: {
+              captured_at: capturedAt,
+              media_type: isVideoMimeType(file.mimetype) ? 'video' : 'image',
               mime_type: file.mimetype
-            };
-            
-            batchPhotos.push(photoData);
-            
-            // Store move operation for later
-            fileRenameOperations.push({
-              tempPath: tempPath,
-              finalPath: finalPath,
-              filename: newFilename,
-              photoData: photoData
-            });
-          } catch (error) {
-            console.error(`Error preparing file ${file.originalname}:`, error);
-            errors.push({ filename: file.originalname, error: error.message });
-          }
-        }
-        
-        // Insert all photos in this batch
-        if (batchPhotos.length > 0) {
-          console.log(`Inserting batch of ${batchPhotos.length} photos with type: ${photoType}`);
-          
-          const insertedIds = await trx('photos').insert(batchPhotos).returning('id');
-          
-          // No need to update counter as we calculate it dynamically
-          
-          // Commit the transaction first
-          await trx.commit();
-          console.log(`Successfully committed batch of ${batchPhotos.length} photos`);
-          
-          // Now move files from temp to final location after successful commit
-          for (let idx = 0; idx < fileRenameOperations.length; idx++) {
-            const operation = fileRenameOperations[idx];
-            try {
-              // Move the file from temp to final location
-              await fs.rename(operation.tempPath, operation.finalPath);
-              console.log(`Moved file from ${operation.tempPath} to ${operation.finalPath}`);
-              
-              // Verify the file was moved successfully
-              const finalStats = await fs.stat(operation.finalPath);
-              if (finalStats.size !== operation.photoData.size_bytes) {
-                throw new Error(`File size mismatch after move: expected ${operation.photoData.size_bytes}, got ${finalStats.size}`);
-              }
-              
-              // Everything past the file being safely on disk — thumbnail,
-              // display copy, dimensions, watermark — is derivative work the
-              // uploader does not need to wait for. Doing it inside the request
-              // cost roughly 4.5s per chunk of ten photos, and because the
-              // browser cannot start the next chunk until the response lands,
-              // that was 4.5s with nothing at all on the wire. Over a phone
-              // hotspot it repeated once per chunk.
-              //
-              // The queue picks these up two at a time. If the admin opens the
-              // grid before it gets there, the thumbnail route regenerates on
-              // demand from whichever source is cheapest, so nothing waits on
-              // the queue to see its photos.
-              const photoId = insertedIds[idx]?.id || insertedIds[idx];
-              imageDerivativeQueue.enqueue({
-                photoId,
-                filePath: operation.finalPath,
-                filename: operation.filename,
-                mimeType: operation.photoData.mime_type
-              });
-              
-              // Add to successful uploads
-              uploadedPhotos.push({
-                id: insertedIds[idx]?.id || insertedIds[idx],
-                filename: operation.filename,
-                size: operation.photoData.size_bytes,
-                category_id: operation.photoData.category_id
-              });
-            } catch (moveError) {
-              console.error(`Failed to move file ${operation.tempPath} to ${operation.finalPath}:`, moveError);
-              errors.push({ 
-                filename: operation.filename, 
-                error: `File move failed: ${moveError.message}` 
-              });
-              
-              // Try to clean up the database entry if file move failed
-              if (insertedIds[idx]) {
-                const photoId = insertedIds[idx]?.id || insertedIds[idx];
-                try {
-                  await db('photos').where({ id: photoId }).delete();
-                  console.log(`Cleaned up database entry for failed photo ${photoId}`);
-                } catch (cleanupError) {
-                  console.error(`Failed to clean up database entry:`, cleanupError);
-                }
-              }
             }
           }
-        } else {
-          // No photos to insert, just rollback
-          await trx.rollback();
+        );
+
+        const summary = { id: result.id, filename: result.filename, original: file.originalname, status: result.status };
+        if (result.status === 'skipped') {
+          skippedPhotos.push(summary);
+          continue;
         }
+        uploadedPhotos.push({ ...summary, size: file.size, category_id: parsedCategoryId });
+
+        // Everything past the file being safely on disk — thumbnail, display
+        // copy, dimensions, watermark — is derivative work the uploader does not
+        // need to wait for. If the admin opens the grid before the queue gets
+        // there, the thumbnail route builds what it needs on demand.
+        imageDerivativeQueue.enqueue({ photoId: result.id, filePath: result.filePath, mimeType: file.mimetype });
+        result.siblings.forEach((row) => rebuild.set(row.id, row));
       } catch (error) {
-        console.error(`Error processing batch starting at index ${i}:`, error);
-        console.error('Stack trace:', error.stack);
-        
-        // Rollback if not already committed
-        if (!trx.isCompleted()) {
-          await trx.rollback();
-        }
-        
-        // Add all files in this batch to errors
-        for (const file of batch) {
-          errors.push({ 
-            filename: file.originalname, 
-            error: `Batch processing failed: ${error.message}` 
-          });
-        }
+        console.error(`Error storing ${file.originalname}:`, error);
+        errors.push({ filename: file.originalname, error: error.message });
       }
     }
-    
+
+    // These shared one file with a photo that now has its own again, and may
+    // still show that photo's thumbnail
+    if (rebuild.size > 0) {
+      const shared = await db('photos').whereIn('id', [...rebuild.keys()]);
+      shared.forEach((photo) => imageDerivativeQueue.enqueue({
+        photoId: photo.id,
+        filePath: resolvePhotoFilePath(event, photo),
+        mimeType: photo.mime_type
+      }));
+    }
+
     // Clean up temp upload directory
     if (req.tempUploadPath) {
       try {
@@ -427,6 +284,7 @@ router.post('/:eventId/upload', adminAuth, requirePermission('photos.upload'), u
     const response = {
       message: `Successfully uploaded ${uploadedPhotos.length} photos`,
       photos: uploadedPhotos,
+      skipped: skippedPhotos,
       totalFiles: totalAttempted,
       successCount: uploadedPhotos.length,
       failureCount: totalInvalidFiles.length
@@ -456,6 +314,25 @@ router.post('/:eventId/upload', adminAuth, requirePermission('photos.upload'), u
   }
 });
 
+// Which of these files does the gallery already have? Asked by the upload page
+// before it sends anything, so a folder can simply be chosen again after a failed
+// upload. Body: { files: [{ name, size }] }, answer: one status per file.
+router.post('/:eventId/check-existing', adminAuth, requirePermission('photos.upload'), async (req, res) => {
+  try {
+    const files = req.body?.files;
+    if (!Array.isArray(files) || files.length > 10000
+      || files.some((f) => typeof f?.name !== 'string' || !Number.isFinite(f?.size))) {
+      return res.status(400).json({ error: 'files must be a list of { name, size }' });
+    }
+    const event = await db('events').where({ id: req.params.eventId }).first();
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    res.json({ statuses: await checkExisting(event, files) });
+  } catch (error) {
+    console.error('Error comparing files with the gallery:', error);
+    res.status(500).json({ error: 'Failed to compare files with the gallery' });
+  }
+});
+
 // Delete a photo
 router.delete('/:eventId/photos/:photoId', adminAuth, requirePermission('photos.delete'), async (req, res) => {
   try {
@@ -474,14 +351,18 @@ router.delete('/:eventId/photos/:photoId', adminAuth, requirePermission('photos.
     const storagePath = getStoragePath();
     const photoPath = path.join(storagePath, 'events/active', photo.path);
     
-    try {
-      await fs.unlink(photoPath);
-    } catch (error) {
-      console.error('Error deleting photo file:', error);
+    // Another photo may show this very file (see photoIntake); then it stays
+    const deletable = (await filesSafeToDelete([photo])).has(photo.id);
+    if (deletable) {
+      try {
+        await fs.unlink(photoPath);
+      } catch (error) {
+        console.error('Error deleting photo file:', error);
+      }
     }
     
     // Delete thumbnail if exists
-    if (photo.thumbnail_path) {
+    if (deletable && photo.thumbnail_path) {
       const thumbPath = path.join(storagePath, 'events/active', photo.thumbnail_path);
       try {
         // Check if file exists before attempting to delete
@@ -597,7 +478,12 @@ router.post('/:eventId/photos/bulk-delete', adminAuth, requirePermission('photos
     const storagePath = getStoragePath();
     const event = await db('events').where({ id: eventId }).first();
     
+    const deletable = await filesSafeToDelete(photos);
+    
     for (const photo of photos) {
+      // Another photo may show this very file (see photoIntake); then it stays
+      if (!deletable.has(photo.id)) continue;
+
       // Delete photo file
       const photoPath = path.join(storagePath, 'events/active', photo.path);
       try {
@@ -716,7 +602,6 @@ router.get('/:eventId/photos/:photoId/download', adminAuth, requirePermission('p
       return res.status(404).json({ error: 'Photo not found' });
     }
     
-    const { resolvePhotoFilePath } = require('../services/photoResolver');
     const event = await db('events').where('id', eventId).first();
     const filePath = resolvePhotoFilePath(event, photo);
     
@@ -847,7 +732,6 @@ router.get('/:eventId/photo/:photoId', adminAuth, requirePermission('photos.view
       return res.status(404).json({ error: 'Photo not found' });
     }
     
-    const { resolvePhotoFilePath } = require('../services/photoResolver');
     const event = await db('events').where('id', eventId).first();
     const filePath = resolvePhotoFilePath(event, photo);
     
@@ -1017,7 +901,8 @@ router.post('/:eventId/chunked-upload/:uploadId/complete', adminAuth, requirePer
       [fileObj],
       parseInt(eventId),
       'admin',
-      category_id || null
+      category_id || null,
+      ['skip', 'replace'].includes(req.body.on_conflict) ? req.body.on_conflict : 'add'
     );
 
     // Clean up temp directory

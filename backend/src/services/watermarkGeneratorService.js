@@ -104,6 +104,11 @@ class WatermarkGeneratorService {
       return path.join(storagePath, photo.file_path);
     }
 
+    // The file on disk need not be called what the photo is called
+    if (photo.path) {
+      return path.join(storagePath, 'events', 'active', photo.path.replace(/^events\/active\//, ''));
+    }
+
     // Fallback to constructing path from slug and filename
     return path.join(storagePath, 'events', 'active', photo.slug, photo.filename);
   }

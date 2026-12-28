@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const { db } = require('../database/db');
 const logger = require('../utils/logger');
-const { generateDerivatives, prebuildScreenSizes } = require('./imageProcessor');
+const { derivativeKey, generateDerivatives, prebuildScreenSizes } = require('./imageProcessor');
 const { processUploadedVideo, isVideoMimeType } = require('./videoProcessor');
 const watermarkGeneratorService = require('./watermarkGeneratorService');
 
@@ -50,11 +50,11 @@ function pump() {
   }
 }
 
-async function run({ photoId, filePath, filename, mimeType }) {
+async function run({ photoId, filePath, mimeType }) {
   if (!photoId) return;
 
   if (isVideoMimeType(mimeType)) {
-    await runVideo({ photoId, filePath, filename });
+    await runVideo({ photoId, filePath });
     return;
   }
 
@@ -84,10 +84,10 @@ async function run({ photoId, filePath, filename, mimeType }) {
   }
 }
 
-async function runVideo({ photoId, filePath, filename }) {
+async function runVideo({ photoId, filePath }) {
   const thumbnailDir = path.join(getStoragePath(), 'thumbnails');
   await fs.mkdir(thumbnailDir, { recursive: true });
-  const videoThumbnailPath = path.join(thumbnailDir, `thumb_${filename.replace(/\.[^.]+$/, '.jpg')}`);
+  const videoThumbnailPath = path.join(thumbnailDir, `thumb_${derivativeKey(filePath).replace(/\.[^.]+$/, '.jpg')}`);
 
   const result = await processUploadedVideo(filePath, videoThumbnailPath);
 

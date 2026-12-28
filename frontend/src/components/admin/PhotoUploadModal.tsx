@@ -21,11 +21,12 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleUploadComplete = () => {
+  // Stays open when some files failed: they are still selected, ready to try again
+  const handleUploadComplete = (allDone: boolean) => {
     if (onUploadComplete) {
       onUploadComplete();
     }
-    onClose();
+    if (allDone) onClose();
   };
 
   return (

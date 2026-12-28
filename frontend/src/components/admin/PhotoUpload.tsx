@@ -1,35 +1,59 @@
-import React, { useState, useRef, useMemo } from 'react';
-import { Upload, X, Image, Loader2 } from 'lucide-react';
-import { Button } from '../common';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, FolderOpen, Image, Loader2, Upload, X } from 'lucide-react';
 import { clsx } from 'clsx';
-import { api } from '../../config/api';
 import { toast } from 'react-toastify';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../common';
+import { api } from '../../config/api';
 import { categoriesService } from '../../services/categories.service';
 import { settingsService } from '../../services/settings.service';
 import { photosService } from '../../services/photos.service';
-import { useTranslation } from 'react-i18next';
 import { extensionsToMimeTypes, extensionsToAcceptString } from '../../utils/fileTypes';
+import {
+  messageOf,
+  runUploads,
+  type ConflictChoice,
+  type FailedFile,
+  type FileStatus,
+  type SendBatch,
+} from '../../utils/uploadQueue';
 
 interface PhotoUploadProps {
   eventId: number;
-  onUploadComplete?: () => void;
+  /** allDone is false when some files failed and are still selected for another try */
+  onUploadComplete?: (allDone: boolean) => void;
 }
 
-const DEFAULT_MAX_FILES_PER_UPLOAD = 500;
-const MAX_FILES_PER_UPLOAD_LIMIT = 2000;
+// No byte moving for this long means the connection is dead, not slow
+const STALL_TIMEOUT_MS = 45000;
 
+const keyOf = (file: File) => `${file.webkitRelativePath || file.name}:${file.size}:${file.lastModified}`;
+
+/**
+ * Upload photos and films to a gallery.
+ *
+ * Everything chosen is first compared with what the gallery has, by name and
+ * size, so after a failed upload the same folder can simply be chosen again:
+ * only what is missing goes up.
+ */
 export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadComplete }) => {
   const { t } = useTranslation();
+  const [files, setFiles] = useState<File[]>([]);
+  const [statuses, setStatuses] = useState<Record<string, FileStatus>>({});
+  const [isChecking, setIsChecking] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [conflict, setConflict] = useState<ConflictChoice>('skip');
   const [isUploading, setIsUploading] = useState(false);
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [currentChunk, setCurrentChunk] = useState(0);
-  const [totalChunks, setTotalChunks] = useState(0);
+  const [sentBytes, setSentBytes] = useState(0);
+  const [plannedBytes, setPlannedBytes] = useState(0);
+  const [plannedCount, setPlannedCount] = useState(0);
+  const [failed, setFailed] = useState<FailedFile[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
-  // Fetch categories for this event
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const checkRound = useRef(0);
+
   const { data: categories = [] } = useQuery({
     queryKey: ['event-categories', eventId],
     queryFn: () => categoriesService.getEventCategories(eventId),
@@ -40,285 +64,158 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
     queryFn: () => settingsService.getAllSettings(),
   });
 
-  const maxFilesPerUpload = React.useMemo(() => {
-    const rawValue = settings?.general_max_files_per_upload;
-    const parsed = Number(rawValue);
-    if (!Number.isFinite(parsed)) {
-      return DEFAULT_MAX_FILES_PER_UPLOAD;
-    }
-    return Math.min(MAX_FILES_PER_UPLOAD_LIMIT, Math.max(1, Math.floor(parsed)));
-  }, [settings]);
-
   const allowedMimeTypes = useMemo(
     () => extensionsToMimeTypes(settings?.general_allowed_file_types),
     [settings?.general_allowed_file_types]
   );
-
   const acceptString = useMemo(
     () => extensionsToAcceptString(settings?.general_allowed_file_types),
     [settings?.general_allowed_file_types]
   );
 
-  const remainingSlots = Math.max(maxFilesPerUpload - selectedFiles.length, 0);
+  // React has no name for this attribute
+  useEffect(() => {
+    folderInputRef.current?.setAttribute('webkitdirectory', '');
+  }, []);
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    const imageFiles = files.filter(file =>
-      allowedMimeTypes.includes(file.type)
-    );
-    
-    // Check total file count with existing files
-    const totalFiles = selectedFiles.length + imageFiles.length;
-    if (totalFiles > maxFilesPerUpload) {
-      const allowedNewFiles = maxFilesPerUpload - selectedFiles.length;
-      if (allowedNewFiles <= 0) {
-        toast.error(
-          t('upload.maxFilesReached', { limit: maxFilesPerUpload }) ||
-          `Maximum ${maxFilesPerUpload} files allowed`
-        );
-        return;
-      }
-      toast.warning(
-        t('upload.someFilesSkipped', { allowed: allowedNewFiles, limit: maxFilesPerUpload }) ||
-        `Only ${allowedNewFiles} more files can be added (limit ${maxFilesPerUpload})`
-      );
-      setSelectedFiles(prev => [...prev, ...imageFiles.slice(0, allowedNewFiles)]);
-      return;
+  // Closing the tab half way is the one thing no retry can fix
+  useEffect(() => {
+    if (!isUploading) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isUploading]);
+
+  const compare = async (list: File[]) => {
+    const round = ++checkRound.current;
+    setIsChecking(true);
+    setCheckFailed(false);
+    try {
+      const { data } = await api.post<{ statuses: FileStatus[] }>(`/admin/photos/${eventId}/check-existing`, {
+        files: list.map((f) => ({ name: f.name, size: f.size })),
+      });
+      if (round !== checkRound.current) return;
+      setStatuses(Object.fromEntries(list.map((f, i) => [keyOf(f), data.statuses[i]])));
+    } catch {
+      // Not fatal: the server compares again as each photo arrives
+      if (round === checkRound.current) setCheckFailed(true);
+    } finally {
+      if (round === checkRound.current) setIsChecking(false);
     }
-    
-    setSelectedFiles(prev => [...prev, ...imageFiles]);
   };
 
-  const removeFile = (index: number) => {
-    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
+  const updateFiles = (list: File[]) => {
+    setFiles(list);
+    if (list.length > 0) {
+      compare(list);
+    } else {
+      checkRound.current += 1;
+      setStatuses({});
+      setIsChecking(false);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const known = new Set(files.map(keyOf));
+    const picked = Array.from(e.target.files || []).filter(
+      // "._SRB_0001.jpg" are macOS's own leftovers on memory cards, not photos
+      (f) => allowedMimeTypes.includes(f.type) && !f.name.startsWith('.') && !known.has(keyOf(f))
+    );
+    // Lets the same folder be chosen again
+    e.target.value = '';
+    if (picked.length === 0) {
+      toast.info(t('upload.nothingToAdd'));
+      return;
+    }
+    setFailed([]);
+    updateFiles([...files, ...picked]);
+  };
+
+  const groups = useMemo(() => {
+    const by = { new: [] as File[], present: [] as File[], damaged: [] as File[], different: [] as File[] };
+    files.forEach((f) => by[statuses[keyOf(f)] ?? 'new'].push(f));
+    return by;
+  }, [files, statuses]);
+
+  const toSend = useMemo(
+    () => [...groups.damaged, ...groups.new, ...(conflict === 'skip' ? [] : groups.different)],
+    [groups, conflict]
+  );
+
+  const sendBatch: SendBatch = async (batch, onBytes) => {
+    const formData = new FormData();
+    // Fields first: the server reads the form in order
+    formData.append('on_conflict', conflict);
+    if (selectedCategoryId) formData.append('category_id', selectedCategoryId.toString());
+    batch.forEach((file) => formData.append('photos', file, file.name));
+
+    const controller = new AbortController();
+    let lastProgressAt = Date.now();
+    let delivered = false;
+    const watchdog = setInterval(() => {
+      if (!delivered && Date.now() - lastProgressAt > STALL_TIMEOUT_MS) controller.abort();
+    }, 5000);
+    try {
+      const { data } = await api.post(`/admin/events/${eventId}/upload`, formData, {
+        signal: controller.signal,
+        onUploadProgress: (e) => {
+          lastProgressAt = Date.now();
+          delivered = Boolean(e.total && e.loaded >= e.total);
+          onBytes(e.loaded);
+        },
+      });
+      return { errors: data.errors ?? [], skipped: data.skipped?.length ?? 0 };
+    } finally {
+      clearInterval(watchdog);
+    }
   };
 
   const handleUpload = async () => {
-    if (selectedFiles.length === 0) return;
-    
-    // Validate file count
-    if (selectedFiles.length > maxFilesPerUpload) {
-      toast.error(
-        t('upload.tooManyFiles', { limit: maxFilesPerUpload }) ||
-        `Maximum ${maxFilesPerUpload} files can be uploaded at once`
-      );
-      return;
-    }
-
+    if (toSend.length === 0 || isUploading) return;
     setIsUploading(true);
-    setUploadProgress(0);
+    setFailed([]);
+    setSentBytes(0);
+    setPlannedCount(toSend.length);
+    setPlannedBytes(toSend.reduce((sum, f) => sum + f.size, 0));
 
-    // For large uploads, chunk the files by both count AND size to prevent memory/network issues
-    const MAX_FILES_PER_CHUNK = Math.max(1, Math.min(50, maxFilesPerUpload)); // Max 50 files per chunk
-    const MAX_BYTES_PER_CHUNK = 80 * 1024 * 1024; // Max 80MB per chunk (Cloudflare proxy caps request bodies at 100MB)
-
-    // Batching files together cannot help a file that is itself too big: it
-    // would still travel as one request and the proxy would refuse it. Those go
-    // up through the chunked endpoint instead, 10MB at a time.
-    const oversizedFiles = selectedFiles.filter((f) => photosService.shouldUseChunkedUpload(f.size));
-    const batchableFiles = selectedFiles.filter((f) => !photosService.shouldUseChunkedUpload(f.size));
-
-    const chunks: File[][] = [];
-
-    let currentChunk: File[] = [];
-    let currentChunkSize = 0;
-
-    for (const file of batchableFiles) {
-      // Start a new chunk if adding this file would exceed limits
-      if (currentChunk.length >= MAX_FILES_PER_CHUNK ||
-          (currentChunkSize + file.size > MAX_BYTES_PER_CHUNK && currentChunk.length > 0)) {
-        chunks.push(currentChunk);
-        currentChunk = [];
-        currentChunkSize = 0;
-      }
-
-      currentChunk.push(file);
-      currentChunkSize += file.size;
-    }
-
-    // Don't forget the last chunk
-    if (currentChunk.length > 0) {
-      chunks.push(currentChunk);
-    }
-
-    const totalUnits = chunks.length + oversizedFiles.length;
-    setTotalChunks(totalUnits);
-    let totalUploaded = 0;
-    const failedFiles: string[] = [];
-
-    // A phone hotspot never saturates a single TCP stream, and the old loop
-    // also left the uplink idle while the server thumbnailed the chunk it had
-    // just finished receiving. Running a few chunks at once keeps bytes moving
-    // the whole time. Three is deliberate: the box has 4 cores and does its
-    // image work inside the request, so more connections would only queue up
-    // behind sharp without putting anything extra on the wire.
-    const UPLOAD_CONCURRENCY = 3;
-
-    // Per-unit fractional progress (0..1), summed into one overall percentage.
-    // Chunks now finish out of order, so progress can no longer be derived from
-    // a single 'current unit' counter.
-    const unitProgress = new Array<number>(totalUnits).fill(0);
-    let completedUnits = 0;
-
-    const publishProgress = () => {
-      const done = unitProgress.reduce((sum, p) => sum + p, 0);
-      setUploadProgress(Math.round((done / totalUnits) * 100));
-      // With several chunks in flight there is no single 'current' one; show
-      // how far through the queue we are instead.
-      setCurrentChunk(Math.min(completedUnits + 1, totalUnits));
-    };
-
-    // A stalled connection is the failure mode here, not a slow one: the phone
-    // drops the stream, no more bytes are acknowledged, and without a deadline
-    // the POST hangs forever with the bar parked just short of 100%. A flat
-    // timeout would punish a legitimately slow hotspot, so watch for bytes
-    // actually stopping instead.
-    const CHUNK_RETRIES = 3;
-    const STALL_TIMEOUT_MS = 90000;
-
-    const uploadChunk = async (chunk: File[], unitIndex: number) => {
-      for (let attempt = 1; attempt <= CHUNK_RETRIES; attempt++) {
-        const formData = new FormData();
-
-        chunk.forEach((file) => {
-          formData.append("photos", file);
-        });
-
-        if (selectedCategoryId) {
-          formData.append("category_id", selectedCategoryId.toString());
-        }
-
-        const controller = new AbortController();
-        let lastProgressAt = Date.now();
-        let allBytesSent = false;
-        const watchdog = setInterval(() => {
-          if (Date.now() - lastProgressAt > STALL_TIMEOUT_MS) {
-            controller.abort();
-          }
-        }, 5000);
-
-        try {
-          await api.post(`/admin/events/${eventId}/upload`, formData, {
-            signal: controller.signal,
-            onUploadProgress: (progressEvent) => {
-              lastProgressAt = Date.now();
-              if (progressEvent.total) {
-                const fraction = progressEvent.loaded / progressEvent.total;
-                unitProgress[unitIndex] = fraction;
-                publishProgress();
-
-                // Every byte is out and the server is now writing them and
-                // replying. Stop watching: aborting now would kill a request
-                // the server may already have accepted, and the retry would
-                // upload the same photos a second time.
-                if (fraction >= 1 && !allBytesSent) {
-                  allBytesSent = true;
-                  clearInterval(watchdog);
-                }
-              }
-            },
-          });
-
-          clearInterval(watchdog);
-          totalUploaded += chunk.length;
-          break;
-        } catch (error: any) {
-          clearInterval(watchdog);
-          console.warn(`Chunk ${unitIndex + 1} attempt ${attempt}/${CHUNK_RETRIES} failed`, error);
-
-          // Only a chunk that died mid-transfer is safe to send again. Once the
-          // bytes were all delivered the server may have stored them, so a
-          // retry risks duplicating the photos — report it and move on.
-          const safeToRetry = !allBytesSent && attempt < CHUNK_RETRIES;
-
-          if (safeToRetry) {
-            // The retry re-sends the whole chunk, so give back the progress
-            // this attempt had claimed.
-            unitProgress[unitIndex] = 0;
-            publishProgress();
-            await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
-            continue;
-          }
-
-          failedFiles.push(...chunk.map((f) => f.name));
-          break;
-        }
-      }
-
-      unitProgress[unitIndex] = 1;
-      completedUnits++;
-      publishProgress();
-    };
+    // A film over the proxy's size limit goes up in pieces, after the rest
+    const films = toSend.filter((f) => photosService.shouldUseChunkedUpload(f.size));
+    const small = toSend.filter((f) => !photosService.shouldUseChunkedUpload(f.size));
+    const problems: FailedFile[] = [];
 
     try {
-      // Worker pool rather than fixed slices: each worker pulls the next chunk
-      // off the queue, so one slow chunk never holds up the ones behind it.
-      let nextChunk = 0;
-      const workers = Array.from(
-        { length: Math.min(UPLOAD_CONCURRENCY, chunks.length) },
-        async () => {
-          while (nextChunk < chunks.length) {
-            const index = nextChunk++;
-            await uploadChunk(chunks[index], index);
-          }
-        }
-      );
-      await Promise.all(workers);
+      const result = await runUploads(small, sendBatch, { onProgress: setSentBytes });
+      problems.push(...result.failed);
 
-      // Oversized files, one at a time, in 10MB pieces. These already split
-      // themselves across many sequential requests, so they saturate the link
-      // on their own and gain nothing from running alongside each other.
-      for (let i = 0; i < oversizedFiles.length; i++) {
-        const file = oversizedFiles[i];
-        const unitIndex = chunks.length + i;
+      let done = small.reduce((sum, f) => sum + f.size, 0);
+      for (const film of films) {
         try {
-          await photosService.uploadLargeFile(
+          const stored = await photosService.uploadLargeFile(
             eventId,
-            file,
+            film,
             selectedCategoryId,
-            (fileProgress) => {
-              unitProgress[unitIndex] = fileProgress / 100;
-              publishProgress();
-            }
+            (percent) => setSentBytes(done + (film.size * percent) / 100),
+            conflict
           );
-          totalUploaded += 1;
-        } catch (error: any) {
-          console.error(`Error uploading large file ${file.name}:`, error);
-          failedFiles.push(file.name);
+          if (stored.length === 0) throw new Error(t('upload.notReadable'));
+        } catch (error) {
+          problems.push({ file: film, reason: messageOf(error) });
         }
-        unitProgress[unitIndex] = 1;
-        completedUnits++;
-        publishProgress();
+        done += film.size;
       }
 
-      // Clear selected files
-      setSelectedFiles([]);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-
-      // Show appropriate message
-      if (failedFiles.length === 0) {
-        toast.success(t('upload.uploadComplete') || `Successfully uploaded ${totalUploaded} files`);
+      const uploaded = toSend.length - problems.length;
+      setFailed(problems);
+      // What failed stays selected, so trying again is one click
+      updateFiles(problems.map((p) => p.file));
+      if (problems.length === 0) {
+        toast.success(t('upload.uploadedCount', { count: uploaded }));
       } else {
-        toast.warning(
-          `Uploaded ${totalUploaded}. Failed: ${failedFiles.join(', ')}`,
-          { autoClose: false }
-        );
+        toast.warning(t('upload.uploadedSome', { uploaded, failed: problems.length }), { autoClose: false });
       }
-      
-      // Call callback
-      if (onUploadComplete) {
-        onUploadComplete();
-      }
-    } catch (error: any) {
-      console.error('Upload error:', error);
-      toast.error(error.response?.data?.error || t('toast.uploadError'));
+      onUploadComplete?.(problems.length === 0);
     } finally {
       setIsUploading(false);
-      setUploadProgress(0);
-      setCurrentChunk(0);
-      setTotalChunks(0);
     }
   };
 
@@ -328,15 +225,20 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   };
 
+  const percent = plannedBytes > 0 ? Math.min(100, Math.round((sentBytes / plannedBytes) * 100)) : 0;
+  const checked = files.length > 0 && !isChecking && !checkFailed;
+
   return (
     <div className="space-y-4">
       {/* Category Selection */}
       <div>
-        <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+        <label htmlFor="upload-category" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
           {t('upload.photoCategory')}
         </label>
         <select
+          id="upload-category"
           value={selectedCategoryId || ''}
+          disabled={isUploading}
           onChange={(e) => setSelectedCategoryId(e.target.value ? Number(e.target.value) : null)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500"
         >
@@ -352,114 +254,138 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
       {/* File Input Area */}
       <div
         className={clsx(
-          "border-2 border-dashed rounded-lg p-8 text-center transition-colors",
-          "hover:border-primary-400 hover:bg-primary-50/50",
-          selectedFiles.length > 0 ? "border-primary-400 bg-primary-50/30 dark:bg-primary-900/20" : "border-neutral-300 dark:border-neutral-600"
+          'border-2 border-dashed rounded-lg p-6 text-center transition-colors',
+          files.length > 0 ? 'border-primary-400 bg-primary-50/30 dark:bg-primary-900/20' : 'border-neutral-300 dark:border-neutral-600'
         )}
-        onClick={() => fileInputRef.current?.click()}
       >
-        <Upload className="w-12 h-12 mx-auto text-neutral-400 dark:text-neutral-500 mb-4" />
-        <p className="text-neutral-700 dark:text-neutral-300 font-medium mb-1">
-          {t('upload.clickToUpload')}
-        </p>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          {t('upload.fileRequirements', { limit: maxFilesPerUpload })}
-        </p>
-        <p
-          className={clsx(
-            "text-xs mt-2",
-            remainingSlots === 0 ? "text-red-600" : "text-neutral-500 dark:text-neutral-400"
-          )}
-        >
-          {remainingSlots === 0
-            ? t('upload.limitReached', { limit: maxFilesPerUpload })
-            : t('upload.limitInfo', {
-                selected: selectedFiles.length,
-                limit: maxFilesPerUpload,
-                remaining: remainingSlots,
-              })}
-        </p>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept={acceptString}
-          onChange={handleFileSelect}
-          className="hidden"
-        />
+        <Upload className="w-10 h-10 mx-auto text-neutral-400 dark:text-neutral-500 mb-3" />
+        <div className="flex flex-col sm:flex-row justify-center gap-2 mb-3">
+          <Button variant="outline" className="min-h-[44px]" disabled={isUploading} onClick={() => fileInputRef.current?.click()} leftIcon={<Image className="w-4 h-4" />}>
+            {t('upload.choosePhotos')}
+          </Button>
+          <Button variant="outline" className="min-h-[44px]" disabled={isUploading} onClick={() => folderInputRef.current?.click()} leftIcon={<FolderOpen className="w-4 h-4" />}>
+            {t('upload.chooseFolder')}
+          </Button>
+        </div>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('upload.reuploadHint')}</p>
+        <input ref={fileInputRef} type="file" multiple accept={acceptString} onChange={handleFileSelect} className="hidden" data-testid="upload-files" />
+        <input ref={folderInputRef} type="file" multiple onChange={handleFileSelect} className="hidden" data-testid="upload-folder" />
       </div>
 
-      {/* Selected Files */}
-      {selectedFiles.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {t('upload.selectedFiles')} ({selectedFiles.length})
-          </p>
-          <div className="max-h-48 overflow-y-auto space-y-2">
-            {selectedFiles.map((file, index) => (
-              <div
-                key={index}
-                className="flex items-center justify-between p-2 bg-neutral-50 dark:bg-neutral-800 rounded-lg"
+      {/* What the comparison found */}
+      {files.length > 0 && !isUploading && (
+        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 p-4 text-sm space-y-2 text-neutral-700 dark:text-neutral-300" aria-live="polite">
+          <div className="flex items-center justify-between gap-3">
+            <p className="font-medium">{t('upload.selectedCount', { count: files.length })}</p>
+            <button type="button" onClick={() => { setFailed([]); updateFiles([]); }} className="min-h-[44px] px-2 underline text-neutral-500 dark:text-neutral-400">
+              {t('upload.clearSelection')}
+            </button>
+          </div>
+          {isChecking && (
+            <p className="flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" /> {t('upload.comparing')}
+            </p>
+          )}
+          {checkFailed && <p>{t('upload.compareFailed')}</p>}
+          {checked && (
+            <ul className="space-y-1">
+              {groups.present.length > 0 && (
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" /> {t('upload.alreadyThere', { count: groups.present.length })}
+                </li>
+              )}
+              {groups.damaged.length > 0 && (
+                <li className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" /> {t('upload.toRestore', { count: groups.damaged.length })}
+                </li>
+              )}
+              {groups.new.length > 0 && (
+                <li className="flex items-center gap-2">
+                  <Upload className="w-4 h-4 shrink-0" /> {t('upload.toAdd', { count: groups.new.length })}
+                </li>
+              )}
+            </ul>
+          )}
+          {checked && groups.different.length > 0 && (
+            <div className="pt-2 border-t border-neutral-200 dark:border-neutral-700">
+              <label htmlFor="upload-conflict" className="block mb-2">
+                {t('upload.differentFiles', { count: groups.different.length })}{' '}
+                <span className="text-neutral-500 dark:text-neutral-400">
+                  ({groups.different.slice(0, 3).map((f) => f.name).join(', ')}{groups.different.length > 3 ? '…' : ''})
+                </span>
+              </label>
+              <select
+                id="upload-conflict"
+                value={conflict}
+                onChange={(e) => setConflict(e.target.value as ConflictChoice)}
+                className="w-full px-3 py-2 min-h-[44px] border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800"
               >
-                <div className="flex items-center gap-3">
-                  <Image className="w-5 h-5 text-neutral-400" />
-                  <div>
-                    <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300 truncate max-w-xs">
-                      {file.name}
-                    </p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {formatFileSize(file.size)}
-                    </p>
-                  </div>
-                </div>
+                <option value="skip">{t('upload.conflictSkip')}</option>
+                <option value="replace">{t('upload.conflictReplace')}</option>
+                <option value="add">{t('upload.conflictAdd')}</option>
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Failed files, with the reason */}
+      {failed.length > 0 && !isUploading && (
+        <div className="rounded-lg border border-red-300 dark:border-red-800 p-4 text-sm">
+          <p className="font-medium text-red-700 dark:text-red-400 mb-1">{t('upload.failedCount', { count: failed.length })}</p>
+          <ul className="max-h-40 overflow-y-auto text-neutral-600 dark:text-neutral-400">
+            {failed.map(({ file, reason }) => (
+              <li key={keyOf(file)} className="flex items-center justify-between gap-2">
+                <span className="truncate">{file.name}: {reason}</span>
                 <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeFile(index);
+                  type="button"
+                  onClick={() => {
+                    setFailed((prev) => prev.filter((p) => p.file !== file));
+                    updateFiles(files.filter((f) => f !== file));
                   }}
-                  className="p-1 hover:bg-neutral-200 dark:hover:bg-neutral-700 rounded"
+                  className="w-11 h-11 shrink-0 inline-flex items-center justify-center"
+                  aria-label={t('upload.removeFile', { name: file.name })}
                 >
                   <X className="w-4 h-4" />
                 </button>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
 
       {/* Upload Button */}
-      <div className="flex justify-end">
-        <Button
-          variant="primary"
-          onClick={handleUpload}
-          disabled={selectedFiles.length === 0 || isUploading}
-          leftIcon={isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-        >
-          {isUploading ? t('upload.uploading') : t('common.upload') + ` ${selectedFiles.length} ${t(selectedFiles.length === 1 ? 'common.photo' : 'common.photos')}`}
-        </Button>
-      </div>
+      {!isUploading && (
+        <div className="flex justify-end">
+          <Button
+            variant="primary"
+            className="min-h-[44px]"
+            onClick={handleUpload}
+            disabled={toSend.length === 0 || isChecking}
+            leftIcon={<Upload className="w-4 h-4" />}
+          >
+            {checked && toSend.length === 0
+              ? t('upload.nothingMissing')
+              : failed.length > 0
+                ? t('upload.tryAgainCount', { count: toSend.length })
+                : t('upload.uploadCount', { count: toSend.length })}
+          </Button>
+        </div>
+      )}
 
       {/* Progress Bar */}
       {isUploading && (
         <div className="mt-4">
           <div className="flex justify-between text-sm text-neutral-600 dark:text-neutral-400 mb-1">
             <span>
-              {t('upload.uploading')}
-              {totalChunks > 1 && ` (${t('common.chunk')} ${currentChunk}/${totalChunks})`}
+              {t('upload.uploadingCount', { count: plannedCount })} · {formatFileSize(Math.min(sentBytes, plannedBytes))} / {formatFileSize(plannedBytes)}
             </span>
-            <span>{uploadProgress}%</span>
+            <span className="tabular-nums">{percent}%</span>
           </div>
           <div className="w-full bg-neutral-200 dark:bg-neutral-700 rounded-full h-2">
-            <div
-              className="bg-primary-600 h-2 rounded-full transition-all duration-300"
-              style={{ width: `${uploadProgress}%` }}
-            />
+            <div className="bg-primary-600 h-2 rounded-full transition-all duration-300" style={{ width: `${percent}%` }} />
           </div>
-          {totalChunks > 1 && (
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-              {t('upload.uploadingChunks', { count: selectedFiles.length, total: totalChunks })}
-            </p>
-          )}
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('upload.keepOpen')}</p>
         </div>
       )}
     </div>

@@ -231,7 +231,8 @@ router.post('/:id/restore', adminAuth, requirePermission('archives.restore'), as
             // Check if photo already exists in database
             const existingPhoto = await db('photos')
               .where('event_id', archive.id)
-              .where('filename', filename)
+              .andWhere((q) => q.where('filename', filename)
+                .orWhere('path', path.join(archive.slug, entry.entryName)))
               .first();
             
             if (!existingPhoto) {

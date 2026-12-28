@@ -19,6 +19,19 @@ const DEFAULT_THUMBNAIL_FORMAT = 'webp';
 const getStoragePath = () => process.env.STORAGE_PATH || path.join(__dirname, '../../../storage');
 const getThumbnailPath = () => path.join(getStoragePath(), 'thumbnails');
 
+/**
+ * The name derived pictures are filed under. Thumbnails, display copies and
+ * covers of all galleries share the same folders, so for photos that keep their
+ * camera name (<gallery>/originals/SRB_0001.jpg) the gallery is part of it.
+ * Older files have a unique name already and keep the plain one.
+ */
+const derivativeKey = (imagePath) => {
+  const dir = path.dirname(imagePath);
+  return path.basename(dir) === 'originals'
+    ? `${path.basename(path.dirname(dir))}__${path.basename(imagePath)}`
+    : path.basename(imagePath);
+};
+
 // Helper to parse setting value (handles both JSON-encoded and plain values)
 function parseSettingValue(value) {
   if (value === null || value === undefined) {
@@ -87,7 +100,7 @@ async function generateThumbnail(imagePath, options = {}) {
   // options.nameFrom lets the thumbnail be *read* from one file but *named*
   // after another, so it can be built from the cheap display copy while
   // keeping the thumb_<original> filename every other lookup expects.
-  const filename = path.basename(options.nameFrom || imagePath);
+  const filename = derivativeKey(options.nameFrom || imagePath);
   const thumbnailFilename = `thumb_${filename}`;
   const thumbnailDir = getThumbnailPath();
   const thumbnailPath = path.join(thumbnailDir, thumbnailFilename);
@@ -358,7 +371,7 @@ const getHeroPath = () => path.join(getStoragePath(), 'heroes');
  * Outputs a 1920x1080 image suitable for full-width hero sections
  */
 async function generateHeroImage(imagePath, options = {}) {
-  const filename = path.basename(imagePath);
+  const filename = derivativeKey(imagePath);
   const heroFilename = `hero_${filename}`;
   const heroDir = getHeroPath();
   const heroPath = path.join(heroDir, heroFilename);
@@ -640,6 +653,9 @@ const DEFAULT_DISPLAY_QUALITY = 88;
 const getDisplayPath = () => path.join(getStoragePath(), 'display');
 
 const displayFilename = (originalFilename) => {
+  const key = derivativeKey(originalFilename);
+  // Extension kept: SRB_1.jpg and SRB_1.png can now sit side by side
+  if (key !== path.basename(originalFilename)) return `display_${key}.webp`;
   const base = path.basename(originalFilename, path.extname(originalFilename));
   return `display_${base}.webp`;
 };
@@ -881,7 +897,7 @@ async function ensureThumbnailAtWidth(photo, requestedWidth) {
   }
 
   const tierDir = path.join(getThumbnailPath(), `w${width}`);
-  const filename = `thumb_${path.basename(originalPath)}`;
+  const filename = `thumb_${derivativeKey(originalPath)}`;
   const tierPath = path.join(tierDir, filename);
 
   let source = originalPath;
@@ -988,6 +1004,7 @@ async function prebuildScreenSizes(photo) {
 }
 
 module.exports = {
+  derivativeKey,
   prebuildScreenSizes,
   generateThumbnail,
   ensureThumbnailAtWidth,
