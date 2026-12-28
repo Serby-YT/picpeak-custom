@@ -101,6 +101,16 @@ describe('photoIntake', () => {
     expect(await checkExisting(event, [{ name: 'SRB_1.jpg', size: 5 }])).toEqual(['present']);
   });
 
+  it('does not hand a damaged photo\'s place to another picture unasked', async () => {
+    await collision();
+    expect(await checkExisting(event, [{ name: 'SRB_1.jpg', size: 99 }])).toEqual(['different']);
+    await upload('SRB_1.jpg', 'another camera');
+    const all = await rows();
+    expect(all).toHaveLength(3);
+    expect(all[0]).toMatchObject({ size_bytes: 5, like_count: 3 });
+    expect((await upload('SRB_1.jpg', 'newer edit', { onConflict: 'replace' })).id).toBe(all[0].id);
+  });
+
   it('does not delete a file another photo still shows', async () => {
     await collision();
     const [one, two] = await rows();

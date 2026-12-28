@@ -61,6 +61,16 @@ describe('choosing the same folder again', () => {
     expect(form.get('on_conflict')).toBe('replace');
   });
 
+  it('sends both photos when two folders hold the same name', async () => {
+    const twins = [photo('c.jpg'), new File(['other camera'], 'c.jpg', { type: 'image/jpeg', lastModified: 2 })];
+    fireEvent.change(screen.getByTestId('upload-folder'), { target: { files: twins } });
+    fireEvent.click(await screen.findByText('Upload 2 files'));
+    await waitFor(() => expect(onUploadComplete).toHaveBeenCalledWith(true));
+    const forms = post.mock.calls.filter(([url]) => url.endsWith('/upload')).map(([, form]) => form as FormData);
+    expect(forms.flatMap((f) => f.getAll('photos'))).toHaveLength(2);
+    expect(forms.every((f) => f.get('on_conflict') === 'add')).toBe(true);
+  });
+
   it('keeps a failed file selected, with the reason', async () => {
     refuse = ['c.jpg'];
     choose('b.jpg', 'c.jpg');

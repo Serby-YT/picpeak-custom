@@ -77,8 +77,8 @@ function indexByName(rows) {
  * Compare one file with the gallery:
  *   new        nothing by that name
  *   present    already there, intact
- *   damaged    known to the gallery, but its file is missing or was overwritten
- *   different  same name, intact, but not the same file (edited again, or another camera)
+ *   damaged    this very photo is known, but its file is missing or was overwritten
+ *   different  same name, but not the same file (edited again, or another camera)
  */
 async function matchUpload(event, index, { name, size }) {
   const candidates = index.get(cleanOriginalName(name)) || [];
@@ -89,8 +89,10 @@ async function matchUpload(event, index, { name, size }) {
     if (await isHealthy(event, row)) return { status: 'present', row };
   }
   if (sameSize.length > 0) return { status: 'damaged', row: sameSize[0] };
+  // Not the same file, so never put in a photo's place unasked, even a damaged
+  // one's: it may come from another camera. If asked to replace, a damaged one first.
   for (const row of candidates) {
-    if (!(await isHealthy(event, row))) return { status: 'damaged', row };
+    if (!(await isHealthy(event, row))) return { status: 'different', row };
   }
   return { status: 'different', row: candidates[0] };
 }

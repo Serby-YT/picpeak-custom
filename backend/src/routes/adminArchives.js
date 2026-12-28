@@ -198,7 +198,7 @@ router.post('/:id/restore', adminAuth, requirePermission('archives.restore'), as
             
             // Determine category from directory structure
             let categoryId = null;
-            if (dirPath && dirPath !== '.') {
+            if (dirPath && dirPath !== '.' && dirPath !== 'originals') {
               // Get the first level directory as category
               const categoryName = dirPath.split(path.sep)[0];
               

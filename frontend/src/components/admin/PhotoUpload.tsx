@@ -142,10 +142,19 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
     [groups, conflict]
   );
 
-  const sendBatch: SendBatch = async (batch, onBytes) => {
+  // The choice is only for files the window asked about. Two folders can each hold
+  // an IMG_0001.jpg that the gallery does not have; both must go in.
+  const choiceFor = (file: File): ConflictChoice => {
+    const name = file.name.normalize('NFC');
+    const asked = statuses[keyOf(file)] === 'different'
+      && files.filter((f) => f.name.normalize('NFC') === name).length === 1;
+    return asked ? conflict : 'add';
+  };
+
+  const sendBatch = (choice: ConflictChoice): SendBatch => async (batch, onBytes) => {
     const formData = new FormData();
     // Fields first: the server reads the form in order
-    formData.append('on_conflict', conflict);
+    formData.append('on_conflict', choice);
     if (selectedCategoryId) formData.append('category_id', selectedCategoryId.toString());
     batch.forEach((file) => formData.append('photos', file, file.name));
 
@@ -184,10 +193,16 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
     const problems: FailedFile[] = [];
 
     try {
-      const result = await runUploads(small, sendBatch, { onProgress: setSentBytes });
-      problems.push(...result.failed);
+      const weigh = (list: File[]) => list.reduce((sum, f) => sum + f.size, 0);
+      const plain = small.filter((f) => choiceFor(f) === 'add');
+      const asked = small.filter((f) => choiceFor(f) !== 'add');
+      const first = await runUploads(plain, sendBatch('add'), { onProgress: setSentBytes });
+      const second = await runUploads(asked, sendBatch(conflict), {
+        onProgress: (bytes) => setSentBytes(weigh(plain) + bytes),
+      });
+      problems.push(...first.failed, ...second.failed);
 
-      let done = small.reduce((sum, f) => sum + f.size, 0);
+      let done = weigh(small);
       for (const film of films) {
         try {
           const stored = await photosService.uploadLargeFile(
@@ -195,7 +210,7 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
             film,
             selectedCategoryId,
             (percent) => setSentBytes(done + (film.size * percent) / 100),
-            conflict
+            choiceFor(film)
           );
           if (stored.length === 0) throw new Error(t('upload.notReadable'));
         } catch (error) {

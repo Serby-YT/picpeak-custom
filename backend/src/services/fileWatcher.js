@@ -107,13 +107,14 @@ async function processNewPhoto(filePath) {
   logger.info(`Added new photo: ${relativePath}`);
 }
 
+// A file that vanishes does not take its photo's row along. Renaming or archiving
+// a gallery moves all its files, and deleting the rows then would lose every like
+// and category. The admin's own delete removes the row itself, and a photo whose
+// file is gone can be put back by uploading it again.
 async function removePhoto(filePath) {
   const relativePath = path.relative(WATCH_PATH(), filePath);
-  
-  // Remove from database
-  await db('photos').where({ path: relativePath }).delete();
-  
-  logger.info(`Removed photo: ${relativePath}`);
+  const photo = await db('photos').where({ path: relativePath }).first();
+  if (photo) logger.warn(`File of photo ${photo.id} is gone: ${relativePath}`);
 }
 
 module.exports = { startFileWatcher };

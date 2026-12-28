@@ -56,7 +56,8 @@ function normalizeFiles(files) {
 async function describeVideo(filePath, name) {
   const thumbnailDir = path.join(getStoragePath(), 'thumbnails');
   await fs.mkdir(thumbnailDir, { recursive: true });
-  const key = derivativeKey(filePath).replace(/\.[^.]+$/, '');
+  // Extension kept: IMG_1.jpg and IMG_1.mov (a Live Photo) sit side by side
+  const key = derivativeKey(filePath);
   const posterPath = path.join(thumbnailDir, `thumb_${key}.jpg`);
   const { metadata } = await processUploadedVideo(filePath, posterPath);
 

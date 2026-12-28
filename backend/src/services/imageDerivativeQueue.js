@@ -87,7 +87,7 @@ async function run({ photoId, filePath, mimeType }) {
 async function runVideo({ photoId, filePath }) {
   const thumbnailDir = path.join(getStoragePath(), 'thumbnails');
   await fs.mkdir(thumbnailDir, { recursive: true });
-  const videoThumbnailPath = path.join(thumbnailDir, `thumb_${derivativeKey(filePath).replace(/\.[^.]+$/, '.jpg')}`);
+  const videoThumbnailPath = path.join(thumbnailDir, `thumb_${derivativeKey(filePath)}.jpg`);
 
   const result = await processUploadedVideo(filePath, videoThumbnailPath);
 

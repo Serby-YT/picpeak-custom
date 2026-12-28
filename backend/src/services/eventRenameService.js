@@ -158,7 +158,7 @@ class EventRenameService {
         let newFilename = oldFilename;
 
         // Replace event name prefix if present
-        if (oldFilename.startsWith(oldNamePrefix)) {
+        if (!photo.path.includes('/originals/') && oldFilename.startsWith(oldNamePrefix)) {
           newFilename = oldFilename.replace(oldNamePrefix, newNamePrefix);
         }
 
@@ -166,6 +166,10 @@ class EventRenameService {
         const newPath = photo.path.replace(oldSlug, newSlug);
         const newThumbnailPath = photo.thumbnail_path ?
           photo.thumbnail_path.replace(oldSlug, newSlug) : null;
+        if (newThumbnailPath !== photo.thumbnail_path) {
+          await fs.rename(path.join(this.storagePath, photo.thumbnail_path), path.join(this.storagePath, newThumbnailPath))
+            .catch(() => {}); // built again on demand
+        }
 
         // Rename physical file if filename changed
         if (newFilename !== oldFilename) {
