@@ -652,6 +652,23 @@ router.get('/:slug/download-all', verifyGalleryAccess, async (req, res) => {
     }
 
     const watermarking = Boolean(shouldApplyWatermark && effectiveSettings);
+
+    // One archive the browser can resume: a dropped 8GB download continues where it
+    // stopped. Only watermarked galleries (or a file over 4GB) take the old path below.
+    const layout = watermarking ? null : buildLayout(await withFileStats(entries));
+    if (layout) {
+      const { complete } = await sendResumableZip(req, res, layout, `${req.event.slug}.zip`);
+      if (complete) {
+        await db('access_logs').insert({
+          event_id: req.event.id,
+          ip_address: req.ip,
+          user_agent: req.headers['user-agent'],
+          action: 'download_all'
+        });
+      }
+      return;
+    }
+
     // Watermarked bytes are only known once rendered, so those downloads go without a size
     const zipEntries = watermarking ? entries : await withFileSizes(entries);
     const zipSize = watermarking ? null : predictZipSize(zipEntries);
@@ -702,7 +719,11 @@ router.get('/:slug/download-all', verifyGalleryAccess, async (req, res) => {
       eventId: req.event?.id,
       error: error.message,
     });
-    res.status(500).json({ error: 'Failed to create download archive' });
+    if (res.headersSent) {
+      res.destroy();
+    } else {
+      res.status(500).json({ error: 'Failed to create download archive' });
+    }
   }
 });
 

@@ -1,13 +1,24 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
-import HttpBackend from 'i18next-http-backend';
 
 import enTranslations from './locales/en.json';
-import deTranslations from './locales/de.json';
+
+// German travels only to those who read German
+const germanOnDemand = {
+  type: 'backend' as const,
+  init() {},
+  read(language: string, _namespace: string, done: (error: unknown, data: any) => void) {
+    if (language !== 'de') {
+      done(null, {});
+      return;
+    }
+    import('./locales/de.json').then((m) => done(null, m.default), (error) => done(error, null));
+  },
+};
 
 i18n
-  .use(HttpBackend)
+  .use(germanOnDemand)
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
@@ -18,10 +29,10 @@ i18n
       en: {
         translation: enTranslations,
       },
-      de: {
-        translation: deTranslations,
-      },
     },
+    partialBundledLanguages: true,
+    supportedLngs: ['en', 'de'],
+    nonExplicitSupportedLngs: true,
     
     interpolation: {
       escapeValue: false,

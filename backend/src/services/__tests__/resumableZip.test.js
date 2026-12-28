@@ -103,6 +103,79 @@ describe('resumableZip', () => {
     expect(buildLayout(changed).etag).not.toBe(buildLayout(entries).etag);
   });
 
+  it('switches to ZIP64 past 4GB, with every offset readable and any range servable', async () => {
+    // Sparse files: 5GB in size, nothing on disk
+    const sparse = (name, size) => {
+      const filePath = path.join(dir, name);
+      fs.closeSync(fs.openSync(filePath, 'w'));
+      fs.truncateSync(filePath, size);
+      return { filePath, name };
+    };
+    const GB = 1024 * 1024 * 1024;
+    const entries = await withFileStats([
+      sparse('one.mov', 2.5 * GB),
+      sparse('two.mov', 2.5 * GB),
+      { filePath: makeFile('last.jpg', 5000, 9), name: 'Colecții/last.jpg' },
+      { filePath: makeFile('last2.jpg', 7000, 5), name: 'last2.jpg' }
+    ]);
+    const layout = buildLayout(entries);
+    expect(layout.size).toBeGreaterThan(5 * GB);
+
+    // The CRC of 5GB of zeros is not what is tested here, so only the end is read
+    const central = layout.segments[layout.segments.length - 1];
+    const tailStart = layout.segments[6].start; // local header of last.jpg
+    layout.segments[2].bytes = async () => Buffer.alloc(16);
+    const crcless = entries.slice(0, 2);
+    const realRead = fs.createReadStream;
+    const spy = jest.spyOn(fs, 'createReadStream').mockImplementation((file, options) => (
+      crcless.some((e) => e.filePath === file) ? realRead(entries[2].filePath, options) : realRead(file, options)
+    ));
+    const tail = await readRange(layout, tailStart, layout.size - 1);
+    spy.mockRestore();
+    expect(tail.length).toBe(layout.size - tailStart);
+
+    const end = tail.length - 22;
+    expect(tail.readUInt32LE(end)).toBe(0x06054b50);
+    expect(tail.readUInt32LE(end + 16)).toBe(0xFFFFFFFF);
+    const locator = end - 20;
+    expect(tail.readUInt32LE(locator)).toBe(0x07064b50);
+    const record = Number(tail.readBigUInt64LE(locator + 8)) - tailStart;
+    expect(tail.readUInt32LE(record)).toBe(0x06064b50);
+    expect(Number(tail.readBigUInt64LE(record + 32))).toBe(4);
+    expect(Number(tail.readBigUInt64LE(record + 48))).toBe(central.start);
+
+    // Walk the central directory: each entry must point at its own local header
+    let at = central.start - tailStart;
+    const offsets = entries.map(() => {
+      const nameLength = tail.readUInt16LE(at + 28);
+      const extraLength = tail.readUInt16LE(at + 30);
+      let offset = tail.readUInt32LE(at + 42);
+      if (offset === 0xFFFFFFFF) offset = Number(tail.readBigUInt64LE(at + 46 + nameLength + 4));
+      at += 46 + nameLength + extraLength;
+      return offset;
+    });
+    expect(offsets).toEqual([0, 3, 6, 9].map((i) => layout.segments[i].start));
+    expect(at).toBe(record);
+    expect(tail.readUInt32LE(offsets[3] - tailStart)).toBe(0x04034b50);
+  });
+
+  it('refuses a single file over 4GB', () => {
+    expect(buildLayout([{ name: 'huge.mov', size: 0xFFFFFFFF, mtimeMs: 0, filePath: '/x' }])).toBeNull();
+  });
+
+  it('stops waiting when the visitor leaves in the middle of a download', async () => {
+    const entries = await sampleEntries();
+    const layout = buildLayout(entries);
+    // Never drains, like a phone that lost its connection
+    const stuck = new Writable({ highWaterMark: 1, write() {} });
+    let gone = false;
+    const finished = writeRange(layout, 0, layout.size - 1, stuck, () => gone);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    gone = true;
+    stuck.destroy();
+    await expect(finished).resolves.toBeUndefined();
+  });
+
   it('parses the Range headers download managers send', () => {
     expect(parseRange(undefined, 100)).toBeNull();
     expect(parseRange('bytes=0-', 100)).toEqual({ start: 0, end: 99 });

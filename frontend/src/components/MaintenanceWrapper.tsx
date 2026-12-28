@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { MaintenanceMode } from './MaintenanceMode';
+import { getPublicSettings } from '../services/publicSettings';
 import { useMaintenanceMode } from '../contexts/MaintenanceContext';
 import { setMaintenanceModeCallback, api } from '../config/api';
 
@@ -58,12 +59,12 @@ export const MaintenanceWrapper: React.FC<MaintenanceWrapperProps> = ({ children
     queryFn: async () => {
       try {
         // Make a lightweight request to check maintenance status
-        await api.get('/public/settings');
+        await getPublicSettings();
         // If successful, maintenance mode is off
         setMaintenanceMode(false);
         return { maintenance: false };
       } catch (error: any) {
-        if (error.response?.status === 503) {
+        if (error?.status === 503) {
           // Only set maintenance mode for non-admin routes or unauthenticated admin routes
           if (!isAdminRoute || !hasAdminSession) {
             setMaintenanceMode(true);

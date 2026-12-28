@@ -1,29 +1,31 @@
 import type { GalleryCredit } from './HeroCredits';
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { Package, Play } from 'lucide-react';
 import { toast as toastify } from 'react-toastify';
 import { useTranslation } from 'react-i18next';
 
 import type { Photo } from '../../types';
-import { useDownloadPhoto } from '../../hooks/useGallery';
+import { savePhoto } from '../../utils/photoSaver';
 import { PhotoLightbox } from './PhotoLightbox';
-import { Button } from '../common';
+import { Button, SkeletonGalleryGrid } from '../common';
 import { galleryService } from '../../services/gallery.service';
 import { analyticsService } from '../../services/analytics.service';
 import { useTheme } from '../../contexts/ThemeContext';
 
 // Import all layouts
-import {
-  GridGalleryLayout,
-  MasonryGalleryLayout,
-  CarouselGalleryLayout,
-  TimelineGalleryLayout,
-  MosaicGalleryLayout,
-  GalleryPremiumLayout,
-  GalleryStoryLayout,
-} from './layouts';
+import { MasonryGalleryLayout } from './layouts/MasonryGalleryLayout';
+import type { BaseGalleryLayoutProps } from './layouts/BaseGalleryLayout';
 import { HeroHeader } from './HeroHeader';
 import type { HeaderStyleType, HeroDividerStyle } from '../../types/theme.types';
+
+// Masonry is what the galleries use. The others bring sliders, animation and
+// lightbox libraries along, so they load only for a gallery that asks for them.
+const GridGalleryLayout = lazy(() => import('./layouts/GridGalleryLayout').then((m) => ({ default: m.GridGalleryLayout })));
+const CarouselGalleryLayout = lazy(() => import('./layouts/CarouselGalleryLayout').then((m) => ({ default: m.CarouselGalleryLayout })));
+const TimelineGalleryLayout = lazy(() => import('./layouts/TimelineGalleryLayout').then((m) => ({ default: m.TimelineGalleryLayout })));
+const MosaicGalleryLayout = lazy(() => import('./layouts/MosaicGalleryLayout').then((m) => ({ default: m.MosaicGalleryLayout })));
+const GalleryPremiumLayout = lazy(() => import('./layouts/GalleryPremiumLayout').then((m) => ({ default: m.GalleryPremiumLayout })));
+const GalleryStoryLayout = lazy(() => import('./layouts/GalleryStoryLayout').then((m) => ({ default: m.GalleryStoryLayout })));
 
 interface PhotoGridWithLayoutsProps {
   photos: Photo[];
@@ -124,7 +126,6 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
   const [autoPlayLightbox, setAutoPlayLightbox] = useState<boolean>(false);
   const [localSelectedPhotos, setLocalSelectedPhotos] = useState<Set<number>>(new Set());
   const [localSelectionMode, setLocalSelectionMode] = useState(false);
-  const downloadPhotoMutation = useDownloadPhoto();
   
   // Use parent state if provided, otherwise use local state
   const selectedPhotos = parentSelectedPhotos ?? localSelectedPhotos;
@@ -180,15 +181,7 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
 
   const handleDownload = (photo: Photo, e: React.MouseEvent) => {
     e.stopPropagation();
-    
-    // Track individual photo download
-    analyticsService.trackDownload(photo.id, slug, false);
-    
-    downloadPhotoMutation.mutate({
-      slug,
-      photoId: photo.id,
-      filename: photo.filename,
-    });
+    savePhoto(slug, photo);
   };
 
 
@@ -265,7 +258,7 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
   const effectiveHeaderStyle = headerStyle || theme.headerStyle;
   const showHeroHeader = effectiveHeaderStyle === 'hero';
 
-  let LayoutComponent;
+  let LayoutComponent: React.ComponentType<BaseGalleryLayoutProps>;
   switch (galleryLayout) {
     case 'masonry':
       LayoutComponent = MasonryGalleryLayout;
@@ -394,7 +387,9 @@ export const PhotoGridWithLayouts: React.FC<PhotoGridWithLayoutsProps> = ({
       )}
 
       {/* Render the selected layout */}
-      <LayoutComponent {...layoutProps} />
+      <Suspense fallback={<SkeletonGalleryGrid count={12} />}>
+        <LayoutComponent {...layoutProps} />
+      </Suspense>
 
       {/* Lightbox - skip for full-page layouts which have their own lightbox */}
       {selectedPhotoIndex !== null && !isFullPageLayout && (

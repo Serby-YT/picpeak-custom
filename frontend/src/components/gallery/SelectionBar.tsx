@@ -7,6 +7,7 @@ import {
   detectSaveEnvironment,
   downloadEach,
   fetchAsFiles,
+  openShareSheet,
   pickSaveMethod,
 } from '../../utils/saveSelected';
 
@@ -65,9 +66,10 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ slug, selected, onEx
     try {
       if (method === 'share') {
         const files = await fetchAsFiles(slug, selected, progress);
-        // The share sheet needs a fresh tap: the one that started the fetch
-        // has expired by now, so the guest taps "Save" once the files are in.
+        // On a fast connection the first tap still counts and the sheet opens by
+        // itself; otherwise the guest taps "Save" once the files are in.
         setPhase({ kind: 'ready', files });
+        await handleShare(files);
       } else {
         await downloadEach(slug, selected, progress);
         track('files');
@@ -80,13 +82,13 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ slug, selected, onEx
 
   const handleShare = async (files: File[]) => {
     try {
-      await navigator.share({ files });
+      // Closing the sheet without saving is a choice, not a failure: the files
+      // stay ready so a second tap works without fetching again.
+      if ((await openShareSheet(files)) !== 'shared') return;
       track('share');
       onExit();
-    } catch (err) {
-      // Closing the sheet without saving is a choice, not a failure: keep the
-      // files ready so a second tap works without fetching again.
-      if ((err as DOMException)?.name !== 'AbortError') setPhase({ kind: 'error' });
+    } catch {
+      setPhase({ kind: 'error' });
     }
   };
 

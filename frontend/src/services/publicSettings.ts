@@ -36,7 +36,10 @@ export const getPublicSettings = (options?: { force?: boolean }): Promise<any> =
   inFlight = fetch(`${getApiBaseUrl()}/public/settings`, { credentials: 'include' })
     .then((response) => {
       if (!response.ok) {
-        throw new Error(`Failed to load public settings: ${response.status}`);
+        // Callers tell maintenance mode (503) from an ordinary failure
+        throw Object.assign(new Error(`Failed to load public settings: ${response.status}`), {
+          status: response.status,
+        });
       }
       return response.json();
     })

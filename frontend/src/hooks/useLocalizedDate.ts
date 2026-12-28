@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { format as dateFnsFormat, formatDistanceToNow as dateFnsFormatDistanceToNow } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
-import { publicSettingsService } from '../services/publicSettings.service';
+import { getPublicSettings } from '../services/publicSettings';
 import { getDateLocale, setDateFormatSetting } from '../utils/dateLocale';
 
 // Convert old date format strings to new date-fns format
@@ -18,7 +18,7 @@ export const useLocalizedDate = () => {
   // Fetch public settings to get the date format
   const { data: settings } = useQuery({
     queryKey: ['public-settings'],
-    queryFn: () => publicSettingsService.getPublicSettings(),
+    queryFn: () => getPublicSettings(),
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
     retry: 1, // Only retry once to avoid blocking the UI
   });

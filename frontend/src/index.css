@@ -671,6 +671,11 @@
   background-color: rgba(247, 245, 241, 0.1);
 }
 
+/* One photo being saved: same bar, above the photo viewer it is tapped from. */
+.gallery-save-bar {
+  z-index: 60;
+}
+
 /* Credits under the hero download button: the studio (linked to its contact
    card) and any other photographers on the event (linked to their portfolio).
    Stacked on phones; one row with thin separators from sm up. */

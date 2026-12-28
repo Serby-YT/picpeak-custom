@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { useDevToolsProtection } from '../../hooks/useDevToolsProtection';
 import { X, ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut, Heart, Loader2, Play, Pause } from 'lucide-react';
 import type { Photo } from '../../types';
-import { useDownloadPhoto } from '../../hooks/useGallery';
+import { savePhoto } from '../../utils/photoSaver';
 import { AuthenticatedImage } from '../common';
 import { PhotoFeedback } from './PhotoFeedback';
 import { feedbackService } from '../../services/feedback.service';
 import { FeedbackIdentityModal } from './FeedbackIdentityModal';
 import { VideoPlayer } from './VideoPlayer';
+import { buildResourceUrl } from '../../utils/url';
 
 interface PhotoLightboxProps {
   photos: Photo[];
@@ -106,7 +107,6 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
     setImageLoaded(false);
   }, [currentIndex]);
   
-  const downloadPhotoMutation = useDownloadPhoto();
   const currentPhoto = photos[currentIndex];
   
   // DevTools protection - enabled by individual setting OR legacy protection level
@@ -199,6 +199,20 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
     };
   }, [currentIndex]);
 
+  // Have the neighbours ready, so a swipe shows the next photo at once. Only
+  // after this one is in: it must not share its bandwidth with them.
+  useEffect(() => {
+    if (!imageLoaded || photos.length < 2) return;
+    const neighbours = [currentIndex + 1, currentIndex - 1]
+      .map((i) => photos[(i + photos.length) % photos.length])
+      .filter((p) => p.media_type !== 'video' && !p.requires_token && p.url?.startsWith('/'));
+    neighbours.forEach((p) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = buildResourceUrl(viewerSrc(p, false));
+    });
+  }, [imageLoaded, currentIndex, photos]);
+
   // Load feedback settings once
   useEffect(() => {
     let mounted = true;
@@ -290,11 +304,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
 
   const handleDownload = () => {
     if (!allowDownloads) return;
-    downloadPhotoMutation.mutate({
-      slug,
-      photoId: currentPhoto.id,
-      filename: currentPhoto.filename,
-    });
+    savePhoto(slug, currentPhoto);
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {

@@ -20,7 +20,7 @@ import { feedbackService } from '../../../services/feedback.service';
 import { FeedbackIdentityModal } from '../FeedbackIdentityModal';
 import { galleryService } from '../../../services/gallery.service';
 import { analyticsService } from '../../../services/analytics.service';
-import { useDownloadPhoto } from '../../../hooks/useGallery';
+import { savePhoto } from '../../../utils/photoSaver';
 import { toast } from 'react-toastify';
 
 import './GalleryPremiumLayout.css';
@@ -184,7 +184,6 @@ export const GalleryPremiumLayout: React.FC<GalleryPremiumLayoutProps> = ({
   void _onOpenPhotoWithFeedback;
   void _onDownload;
   const { t } = useTranslation();
-  const downloadPhotoMutation = useDownloadPhoto();
   const [lightboxIndex, setLightboxIndex] = useState(-1);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [likedPhotoIds, setLikedPhotoIds] = useState<Set<number>>(new Set());
@@ -314,14 +313,9 @@ export const GalleryPremiumLayout: React.FC<GalleryPremiumLayoutProps> = ({
 
     const photo = filteredPhotos.find(p => p.url === slide.src);
     if (photo) {
-      analyticsService.trackDownload(photo.id, slug, false);
-      downloadPhotoMutation.mutate({
-        slug,
-        photoId: photo.id,
-        filename: photo.filename,
-      });
+      savePhoto(slug, photo);
     }
-  }, [allowDownloads, filteredPhotos, slug, downloadPhotoMutation]);
+  }, [allowDownloads, filteredPhotos, slug]);
 
   const formattedDate = eventDate ? formatDate(eventDate, 'PPP') : null;
 

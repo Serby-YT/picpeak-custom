@@ -14,13 +14,19 @@ const zlib = require('zlib');
  * Layout per entry, with general purpose flag bit 3 so the CRC can follow the data:
  *   local header 30 + name, the data, data descriptor 16
  * then central headers 46 + name each, then the end of central directory 22.
- * No ZIP64: callers keep every archive below 4GB (see splitIntoParts).
+ *
+ * Past 4GB the archive switches to ZIP64: entries that start beyond 4GB carry their
+ * offset in a 12 byte extra field, and a ZIP64 end record + locator (76) come before
+ * the normal end record. Single files over 4GB are not supported (buildLayout: null).
  */
 
 const FLAGS = 0x0808; // bit 3: sizes and CRC in the data descriptor; bit 11: UTF-8 names
 const VERSION = 20;
+const VERSION_ZIP64 = 45;
 const ZIP32_LIMIT = 0xFFFFFFFF;
 const MAX_ENTRIES = 0xFFFF;
+const ZIP64_OFFSET_EXTRA = 12;
+const ZIP64_END_BYTES = 76;
 
 // Archives are split well below the 4GB ZIP32 ceiling
 const PART_TARGET_BYTES = 1024 * 1024 * 1024;
@@ -85,13 +91,22 @@ function dataDescriptor(entry, crc) {
   return buf;
 }
 
+const centralExtraLength = (offset) => (offset >= ZIP32_LIMIT ? ZIP64_OFFSET_EXTRA : 0);
+
 function centralHeader(entry, crc, offset) {
   const name = Buffer.from(entry.name, 'utf8');
+  const extra = Buffer.alloc(centralExtraLength(offset));
+  if (extra.length > 0) {
+    extra.writeUInt16LE(0x0001, 0);
+    extra.writeUInt16LE(8, 2);
+    extra.writeBigUInt64LE(BigInt(offset), 4);
+  }
+  const version = extra.length > 0 ? VERSION_ZIP64 : VERSION;
   const { time, date } = dosDateTime(entry.mtimeMs);
   const buf = Buffer.alloc(46);
   buf.writeUInt32LE(0x02014b50, 0);
-  buf.writeUInt16LE((3 << 8) | VERSION, 4); // made by: Unix, so the permissions below apply
-  buf.writeUInt16LE(VERSION, 6);
+  buf.writeUInt16LE((3 << 8) | version, 4); // made by: Unix, so the permissions below apply
+  buf.writeUInt16LE(version, 6);
   buf.writeUInt16LE(FLAGS, 8);
   buf.writeUInt16LE(0, 10);
   buf.writeUInt16LE(time, 12);
@@ -100,12 +115,39 @@ function centralHeader(entry, crc, offset) {
   buf.writeUInt32LE(entry.size, 20);
   buf.writeUInt32LE(entry.size, 24);
   buf.writeUInt16LE(name.length, 28);
+  buf.writeUInt16LE(extra.length, 30);
   buf.writeUInt32LE((0o100644 << 16) >>> 0, 38);
-  buf.writeUInt32LE(offset, 42);
-  return Buffer.concat([buf, name]);
+  buf.writeUInt32LE(extra.length > 0 ? ZIP32_LIMIT : offset, 42);
+  return Buffer.concat([buf, name, extra]);
 }
 
+// Exactly at the limit counts too: 0xFFFFFFFF in the normal record means "see ZIP64"
+const needsZip64End = (centralOffset) => centralOffset >= ZIP32_LIMIT;
+
 function endOfCentralDirectory(count, centralSize, centralOffset) {
+  if (needsZip64End(centralOffset)) {
+    const buf = Buffer.alloc(ZIP64_END_BYTES + 22);
+    // ZIP64 end of central directory
+    buf.writeUInt32LE(0x06064b50, 0);
+    buf.writeBigUInt64LE(44n, 4); // size of the rest of this record
+    buf.writeUInt16LE((3 << 8) | VERSION_ZIP64, 12);
+    buf.writeUInt16LE(VERSION_ZIP64, 14);
+    buf.writeBigUInt64LE(BigInt(count), 24);
+    buf.writeBigUInt64LE(BigInt(count), 32);
+    buf.writeBigUInt64LE(BigInt(centralSize), 40);
+    buf.writeBigUInt64LE(BigInt(centralOffset), 48);
+    // ZIP64 locator
+    buf.writeUInt32LE(0x07064b50, 56);
+    buf.writeBigUInt64LE(BigInt(centralOffset + centralSize), 64);
+    buf.writeUInt32LE(1, 72);
+    // The normal record, pointing readers at the ZIP64 one
+    buf.writeUInt32LE(0x06054b50, 76);
+    buf.writeUInt16LE(count, 84);
+    buf.writeUInt16LE(count, 86);
+    buf.writeUInt32LE(centralSize, 88);
+    buf.writeUInt32LE(ZIP32_LIMIT, 92);
+    return buf;
+  }
   const buf = Buffer.alloc(22);
   buf.writeUInt32LE(0x06054b50, 0);
   buf.writeUInt16LE(count, 8);
@@ -117,10 +159,11 @@ function endOfCentralDirectory(count, centralSize, centralOffset) {
 
 /**
  * Lay out the archive for entries that carry { filePath, name, size, mtimeMs }.
- * Returns null when it would not fit in a plain ZIP32 archive.
+ * Returns null when there are too many files or one of them is over 4GB.
  */
 function buildLayout(entries) {
-  if (entries.length > MAX_ENTRIES) return null;
+  if (entries.length >= MAX_ENTRIES) return null;
+  if (entries.some((entry) => entry.size >= ZIP32_LIMIT)) return null;
 
   const segments = [];
   const offsets = [];
@@ -139,11 +182,14 @@ function buildLayout(entries) {
 
   const centralOffset = offset;
   let centralSize = 0;
-  entries.forEach((entry) => { centralSize += 46 + Buffer.byteLength(entry.name, 'utf8'); });
+  entries.forEach((entry, i) => {
+    centralSize += 46 + Buffer.byteLength(entry.name, 'utf8') + centralExtraLength(offsets[i]);
+  });
+  const endSize = 22 + (needsZip64End(centralOffset) ? ZIP64_END_BYTES : 0);
 
   segments.push({
     start: centralOffset,
-    length: centralSize + 22,
+    length: centralSize + endSize,
     bytes: async () => {
       const headers = [];
       for (let i = 0; i < entries.length; i += 1) {
@@ -153,8 +199,7 @@ function buildLayout(entries) {
     }
   });
 
-  const size = centralOffset + centralSize + 22;
-  if (size > ZIP32_LIMIT) return null;
+  const size = centralOffset + centralSize + endSize;
 
   // Changes whenever a file is added, removed, renamed or replaced, so a resume
   // against a gallery that changed in between gets the whole new archive instead
@@ -170,9 +215,20 @@ function buildLayout(entries) {
  * Stops quietly when the client goes away (isAborted returns true).
  */
 async function writeRange(layout, start, end, out, isAborted = () => false) {
+  // A visitor who leaves never drains the socket. Waiting on 'drain' alone kept the
+  // request, and its open file, alive forever, so 'close' ends the wait as well.
   const write = (chunk) => new Promise((resolve) => {
-    if (out.write(chunk)) resolve();
-    else out.once('drain', resolve);
+    if (out.destroyed || out.write(chunk)) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      out.removeListener('drain', done);
+      out.removeListener('close', done);
+      resolve();
+    };
+    out.once('drain', done);
+    out.once('close', done);
   });
 
   for (const segment of layout.segments) {

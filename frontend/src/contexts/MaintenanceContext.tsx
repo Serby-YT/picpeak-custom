@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { setMaintenanceModeCallback } from '../config/api';
-import { getApiBaseUrl } from '../utils/url';
+import { getPublicSettings } from '../services/publicSettings';
 
 interface MaintenanceContextType {
   isMaintenanceMode: boolean;
@@ -30,13 +30,11 @@ export const MaintenanceProvider: React.FC<MaintenanceProviderProps> = ({ childr
     queryKey: ['public-settings-maintenance'],
     queryFn: async () => {
       try {
-        const response = await fetch(`${getApiBaseUrl()}/public/settings`);
-        if (response.status === 503) {
-          setIsMaintenanceMode(true);
-          return null;
-        }
-        return response.json();
+        return await getPublicSettings();
       } catch (error) {
+        if ((error as { status?: number }).status === 503) {
+          setIsMaintenanceMode(true);
+        }
         // If we can't reach the server, don't assume maintenance mode
         return null;
       }

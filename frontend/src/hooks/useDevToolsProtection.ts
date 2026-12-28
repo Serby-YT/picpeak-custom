@@ -220,6 +220,16 @@ export const useDevToolsProtection = (options: UseDevToolsProtectionOptions) => 
     document.addEventListener('contextmenu', handleGlobalRightClick);
     document.addEventListener('keydown', handleKeyDown, true);
 
+    // A phone has no DevTools to find. The checks still ran there every second,
+    // cost battery, and reported thousands of false alarms from Instagram's
+    // browser, whose bars look like a docked DevTools window.
+    if (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches) {
+      return () => {
+        document.removeEventListener('contextmenu', handleGlobalRightClick);
+        document.removeEventListener('keydown', handleKeyDown, true);
+      };
+    }
+
     // Start detection interval
     const interval = options.detectionSensitivity === 'high' ? 500 : 
                     options.detectionSensitivity === 'medium' ? 1000 : 2000;

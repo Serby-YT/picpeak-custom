@@ -367,6 +367,10 @@ export const MasonryGalleryLayout: React.FC<BaseGalleryLayoutProps> = ({
     return result;
   }, [mode, photos, containerWidth, targetRowHeight, gutter]);
 
+  // Looked up once per tile; searching the list each time cost 350,000 steps
+  // per render of an 842-photo gallery
+  const indexById = useMemo(() => new Map(photos.map((p, i) => [p.id, i])), [photos]);
+
   // Distribute photos across columns using greedy "shortest column" algorithm
   // This creates a more balanced masonry layout instead of round-robin
   const photoColumns: Photo[][] = useMemo(() => {
@@ -803,7 +807,7 @@ export const MasonryGalleryLayout: React.FC<BaseGalleryLayoutProps> = ({
           style={{ gap: `${gutter}px` }}
         >
           {column.map((photo) => {
-            const originalIndex = photos.findIndex(p => p.id === photo.id);
+            const originalIndex = indexById.get(photo.id) ?? -1;
             return (
               <MasonryPhoto
                 key={photo.id}

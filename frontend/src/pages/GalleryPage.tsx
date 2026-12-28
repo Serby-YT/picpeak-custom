@@ -11,8 +11,8 @@ import { useGalleryAuth, useTheme } from '../contexts';
 import { useGalleryInfo } from '../hooks/useGallery';
 import { GalleryView } from '../components/gallery';
 import { analyticsService } from '../services/analytics.service';
-import { galleryService } from '../services';
-import { api } from '../config/api';
+import { galleryService } from '../services/gallery.service';
+import { getPublicSettings } from '../services/publicSettings';
 import { GALLERY_THEME_PRESETS } from '../types/theme.types';
 import { buildResourceUrl } from '../utils/url';
 import { normalizeRequirePassword } from '../utils/accessControl';
@@ -105,10 +105,7 @@ export const GalleryPage: React.FC = () => {
   // Fetch branding settings
   const { data: settingsData } = useQuery({
     queryKey: ['gallery-settings'],
-    queryFn: async () => {
-      const response = await api.get('/public/settings');
-      return response.data;
-    },
+    queryFn: () => getPublicSettings(),
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
   });
   

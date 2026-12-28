@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { galleryService } from '../services';
 import { toast } from 'react-toastify';
+import { galleryService } from '../services/gallery.service';
 
 export const useGalleryInfo = (slug?: string, token?: string, enabled: boolean = true) => {
   return useQuery({
@@ -42,26 +42,6 @@ export const useGalleryStats = (slug: string, enabled: boolean = true) => {
     enabled,
     retry: 1,
     staleTime: 60 * 1000, // 1 minute
-  });
-};
-
-export const useDownloadPhoto = () => {
-  return useMutation({
-    mutationFn: ({
-      slug,
-      photoId,
-      filename,
-    }: {
-      slug: string;
-      photoId: number;
-      filename: string;
-    }) => galleryService.downloadPhoto(slug, photoId, filename),
-    onSuccess: () => {
-      toast.success('Photo downloaded successfully');
-    },
-    onError: () => {
-      toast.error('Failed to download photo');
-    },
   });
 };
 

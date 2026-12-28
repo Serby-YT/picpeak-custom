@@ -20,9 +20,12 @@ import { useDevToolsProtection } from '../../hooks/useDevToolsProtection';
 import { GALLERY_THEME_PRESETS } from '../../types/theme.types';
 import { api } from '../../config/api';
 import { Upload, Menu } from 'lucide-react';
-import { galleryService, type DownloadPart } from '../../services/gallery.service';
-import { DownloadPartsModal } from './DownloadPartsModal';
+import { galleryService } from '../../services/gallery.service';
+import { DownloadAllSheet } from './DownloadAllSheet';
+import { PhotoSaveBar } from './PhotoSaveBar';
 import { SelectionBar } from './SelectionBar';
+import { detectSaveEnvironment } from '../../utils/saveSelected';
+import { clearDownloadMarker, wantsDownloadSheet } from '../../utils/openInBrowser';
 import { useWatermarkSettings } from '../../hooks/useWatermarkSettings';
 import { useGalleryCustomCss } from '../../hooks/useGalleryCustomCss';
 import type { Photo } from '../../types';
@@ -54,7 +57,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
   const [sortBy, setSortBy] = useState<'date' | 'name' | 'size' | 'rating' | 'capture_date'>('capture_date');
   const [brandingSettings, setBrandingSettings] = useState<any>(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
-  const [downloadParts, setDownloadParts] = useState<DownloadPart[] | null>(null);
+  const [showDownloadSheet, setShowDownloadSheet] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedPhotos, setSelectedPhotos] = useState<Set<number>>(new Set());
@@ -451,30 +454,27 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
   // Check if downloads are allowed (both event setting and not expired)
   const allowDownloads = !isExpired && (data?.event?.allow_downloads === true);
 
-  const handleDownloadAll = async () => {
+  // Sent over from an in-app browser: carry on where the visitor was
+  useEffect(() => {
+    if (!allowDownloads || !wantsDownloadSheet()) return;
+    clearDownloadMarker();
+    if (detectSaveEnvironment().touch) setShowDownloadSheet(true);
+  }, [allowDownloads]);
+
+  const handleDownloadAll = () => {
     // Prevent downloads if gallery is expired or downloads disabled
     if (!allowDownloads) {
       return;
     }
 
-    // A phone gets a big gallery as ~1GB resumable parts: one long download is
-    // easily cut off by a locked screen or a network switch, and a single ZIP that
-    // breaks has to start over from zero
-    let parts: DownloadPart[] = [];
-    if (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches) {
-      try {
-        parts = await galleryService.getDownloadParts(slug);
-      } catch {
-        // Fall back to the single archive
-      }
-    }
-
-    if (parts.length > 1) {
-      setDownloadParts(parts);
+    // A phone gets a choice, straight away: Photos, ZIP parts, or the way out of
+    // an app's browser that cannot save files. A computer just gets the ZIP.
+    if (detectSaveEnvironment().touch) {
+      setShowDownloadSheet(true);
     } else {
       downloadAllMutation.mutate(slug);
     }
-    
+
     // Track download all action
     analyticsService.trackGalleryEvent('bulk_download', {
       gallery: slug,
@@ -506,6 +506,12 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
     setSelectedPhotos(new Set());
     setIsSelectionMode(false);
   };
+
+  // In the order the gallery shows them, whatever is filtered right now
+  const downloadList = useMemo(() => {
+    const taken = (p: Photo) => new Date(p.captured_at || p.uploaded_at).getTime();
+    return [...(data?.photos || [])].sort((a, b) => taken(a) - taken(b));
+  }, [data?.photos]);
 
   const exitSelection = () => {
     setSelectedPhotos(new Set());
@@ -683,8 +689,11 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
           credits={data?.event?.credits}
         />
 
-        {/* Whole gallery in parts, on phones */}
-        <DownloadPartsModal slug={slug} parts={downloadParts} onClose={() => setDownloadParts(null)} />
+        {/* Whole gallery, on phones */}
+        {showDownloadSheet && data?.photos && (
+          <DownloadAllSheet slug={slug} photos={downloadList} onClose={() => setShowDownloadSheet(false)} />
+        )}
+        <PhotoSaveBar />
 
         {/* Upload Modal for full-page layouts */}
         {showUploadModal && (data?.event?.allow_user_uploads || event?.allow_user_uploads) && (
@@ -907,8 +916,11 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
           />
         )}
 
-        {/* Whole gallery in parts, on phones */}
-        <DownloadPartsModal slug={slug} parts={downloadParts} onClose={() => setDownloadParts(null)} />
+        {/* Whole gallery, on phones */}
+        {showDownloadSheet && data?.photos && (
+          <DownloadAllSheet slug={slug} photos={downloadList} onClose={() => setShowDownloadSheet(false)} />
+        )}
+        <PhotoSaveBar />
 
         {/* Picking a few photos: count + one download button, always in reach */}
         {isSelectionMode && allowDownloads && (

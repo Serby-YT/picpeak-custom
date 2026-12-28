@@ -5,7 +5,7 @@ import { toast as toastify } from 'react-toastify';
 import { useTranslation } from 'react-i18next';
 
 import type { Photo } from '../../types';
-import { useDownloadPhoto } from '../../hooks/useGallery';
+import { savePhoto } from '../../utils/photoSaver';
 import { PhotoLightbox } from './PhotoLightbox';
 import { Button, AuthenticatedImage } from '../common';
 import { galleryService } from '../../services/gallery.service';
@@ -40,7 +40,6 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
   const [selectedPhotos, setSelectedPhotos] = useState<Set<number>>(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  const downloadPhotoMutation = useDownloadPhoto();
 
   // Clear selection when category changes
   useEffect(() => {
@@ -75,15 +74,7 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({
 
   const handleDownload = (photo: Photo, e: React.MouseEvent) => {
     e.stopPropagation();
-    
-    // Track individual photo download
-    analyticsService.trackDownload(photo.id, slug, false);
-    
-    downloadPhotoMutation.mutate({
-      slug,
-      photoId: photo.id,
-      filename: photo.filename,
-    });
+    savePhoto(slug, photo);
   };
 
   const toggleSelectionMode = () => {

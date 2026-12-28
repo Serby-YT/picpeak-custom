@@ -8,10 +8,15 @@ import { analyticsService } from './services/analytics.service';
 import { GalleryAuthProvider, MaintenanceProvider } from './contexts';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { GalleryPage } from './pages/GalleryPage';
-import { PreviewPage } from './pages/gallery/PreviewPage';
-import { LegalPage } from './pages/public/LegalPage';
 // Admin pages are lazy-loaded: gallery visitors (the common case) should
 // never have to download the admin panel's JS at all.
+const PreviewPage = lazy(() => import('./pages/gallery/PreviewPage').then(m => ({ default: m.PreviewPage })));
+const LegalPage = lazy(() => import('./pages/public/LegalPage').then(m => ({ default: m.LegalPage })));
+const AcceptInvitePage = lazy(() => import('./pages/public/AcceptInvitePage').then(m => ({ default: m.AcceptInvitePage })));
+// Straight from their files: the components/admin index also re-exports the text
+// editors, which put half a megabyte of admin code into every visitor's download.
+const AdminLayout = lazy(() => import('./components/admin/AdminLayout').then(m => ({ default: m.AdminLayout })));
+const AdminAuthWrapper = lazy(() => import('./components/admin/AdminAuthWrapper').then(m => ({ default: m.AdminAuthWrapper })));
 const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage').then(m => ({ default: m.AdminLoginPage })));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
 const EventsListPage = lazy(() => import('./pages/admin/EventsListPage').then(m => ({ default: m.EventsListPage })));
@@ -27,12 +32,10 @@ const BackupManagement = lazy(() => import('./pages/admin/BackupManagement').the
 const CMSPage = lazy(() => import('./pages/admin/CMSPage').then(m => ({ default: m.CMSPage })));
 const UserManagementPage = lazy(() => import('./pages/admin/UserManagementPage').then(m => ({ default: m.UserManagementPage })));
 const EventTypesPage = lazy(() => import('./pages/admin/EventTypesPage').then(m => ({ default: m.EventTypesPage })));
-import { AcceptInvitePage } from './pages/public/AcceptInvitePage';
-import { AdminLayout, AdminAuthWrapper } from './components/admin';
 import { PageErrorBoundary, OfflineIndicator, SkipLink, DynamicFavicon, RobotsMetaTags } from './components/common';
 import { MaintenanceWrapper } from './components/MaintenanceWrapper';
 import { GlobalThemeProvider } from './components/GlobalThemeProvider';
-import { getApiBaseUrl } from './utils/url';
+import { getPublicSettings } from './services/publicSettings';
 
 // Create a client
 const queryClient = new QueryClient({
@@ -61,8 +64,7 @@ function App() {
     const initializeAnalytics = async () => {
       try {
         // Fetch public settings to get Umami configuration
-        const response = await fetch(`${getApiBaseUrl()}/public/settings`);
-        const settings = await response.json();
+        const settings = await getPublicSettings();
         
         // Check if Umami is enabled and configured in backend settings
         if (settings.umami_enabled && settings.umami_url && settings.umami_website_id) {
