@@ -1,12 +1,10 @@
 const path = require('path');
-const fs = require('fs').promises;
 const { db } = require('../database/db');
 const logger = require('../utils/logger');
-const { derivativeKey, generateDerivatives, prebuildScreenSizes } = require('./imageProcessor');
-const { processUploadedVideo, isVideoMimeType } = require('./videoProcessor');
+const { generateDerivatives, prebuildScreenSizes } = require('./imageProcessor');
+const { isVideoMimeType } = require('./videoProcessor');
+const { describeVideo } = require('./photoProcessor');
 const watermarkGeneratorService = require('./watermarkGeneratorService');
-
-const getStoragePath = () => process.env.STORAGE_PATH || path.join(__dirname, '../../../storage');
 
 // Two at a time. sharp already spreads a single resize across all four cores,
 // so more workers buy no throughput and cost memory — and this box swaps.
@@ -19,6 +17,23 @@ const CONCURRENCY = 2;
 
 const pending = [];
 let active = 0;
+let uploads = 0;
+
+// While photos are arriving, one job at a time: the disk and the processor go to
+// the upload first. Nobody is looking at the thumbnails yet.
+const limit = () => (uploads > 0 ? 1 : CONCURRENCY);
+
+/** Call when an upload request begins; call the returned function when it ends. */
+function uploadStarted() {
+  uploads += 1;
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    uploads -= 1;
+    pump();
+  };
+}
 
 /**
  * Queue a photo's derivative work (thumbnail, display copy, dimensions,
@@ -36,7 +51,7 @@ function enqueue(job) {
 }
 
 function pump() {
-  while (active < CONCURRENCY && pending.length > 0) {
+  while (active < limit() && pending.length > 0) {
     const job = pending.shift();
     active++;
     run(job)
@@ -85,21 +100,8 @@ async function run({ photoId, filePath, mimeType }) {
 }
 
 async function runVideo({ photoId, filePath }) {
-  const thumbnailDir = path.join(getStoragePath(), 'thumbnails');
-  await fs.mkdir(thumbnailDir, { recursive: true });
-  const videoThumbnailPath = path.join(thumbnailDir, `thumb_${derivativeKey(filePath)}.jpg`);
-
-  const result = await processUploadedVideo(filePath, videoThumbnailPath);
-
-  const update = { thumbnail_path: path.relative(getStoragePath(), videoThumbnailPath) };
-  if (result.metadata) {
-    update.duration = result.metadata.duration;
-    update.video_codec = result.metadata.videoCodec;
-    update.audio_codec = result.metadata.audioCodec;
-    update.width = result.metadata.width;
-    update.height = result.metadata.height;
-  }
-
+  // Poster, details and the hover clip, the same as for films sent in pieces
+  const update = await describeVideo(filePath, path.basename(filePath));
   await db('photos').where({ id: photoId }).update(update);
 }
 
@@ -107,4 +109,4 @@ function stats() {
   return { pending: pending.length, active };
 }
 
-module.exports = { enqueue, stats };
+module.exports = { enqueue, stats, uploadStarted };

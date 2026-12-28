@@ -149,5 +149,6 @@ async function processUploadedPhotos(files, eventId, uploadedBy = 'admin', categ
 }
 
 module.exports = {
+  describeVideo,
   processUploadedPhotos
 };

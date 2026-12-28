@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const post = vi.hoisted(() => vi.fn());
 vi.mock('../../../config/api', () => ({ api: { post, get: vi.fn() } }));
+const directPost = vi.hoisted(() => vi.fn());
+vi.mock('axios', async (original) => ({ ...(await original<any>()), default: { post: directPost } }));
 vi.mock('../../../services/categories.service', () => ({ categoriesService: { getEventCategories: async () => [] } }));
 vi.mock('../../../services/settings.service', () => ({
   settingsService: { getAllSettings: async () => ({ general_allowed_file_types: 'jpg,jpeg,png' }) },
@@ -20,14 +22,19 @@ describe('choosing the same folder again', () => {
   const onUploadComplete = vi.fn();
   let statuses: Record<string, string>;
   let refuse: string[];
+  let ticket: { url: string | null; ticket?: string };
 
   beforeEach(async () => {
     await i18n.changeLanguage('en');
     onUploadComplete.mockReset();
     post.mockReset();
+    directPost.mockReset();
+    ticket = { url: null };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })));
     refuse = [];
     statuses = { 'a.jpg': 'present', 'b.jpg': 'damaged', 'c.jpg': 'new', 'd.jpg': 'different' };
     post.mockImplementation(async (url: string, body: any) => {
+      if (url.endsWith('/upload-ticket')) return { data: ticket };
       if (url.endsWith('/check-existing')) return { data: { statuses: body.files.map((f: any) => statuses[f.name]) } };
       return { data: { skipped: [], errors: refuse.map((filename) => ({ filename, error: 'Invalid image file' })) } };
     });
@@ -78,5 +85,37 @@ describe('choosing the same folder again', () => {
     expect(await screen.findByText('c.jpg: Invalid image file')).toBeTruthy();
     expect(onUploadComplete).toHaveBeenCalledWith(false);
     expect(await screen.findByText('Try 1 file again')).toBeTruthy();
+  });
+
+  describe('at home, next to the server', () => {
+    const upload = async () => {
+      ticket = { url: 'https://home.example:8448', ticket: 'T' };
+      choose('b.jpg', 'c.jpg');
+      fireEvent.click(await screen.findByText('Upload 2 files'));
+      await waitFor(() => expect(onUploadComplete).toHaveBeenCalledWith(true), { timeout: 5000 });
+    };
+
+    it('sends photos straight to the private address, with the ticket', async () => {
+      directPost.mockResolvedValue({ data: { skipped: [], errors: [] } });
+      await upload();
+      expect(directPost.mock.calls[0][0]).toBe('https://home.example:8448/api/admin/events/7/upload');
+      expect(directPost.mock.calls[0][2]).toMatchObject({ headers: { Authorization: 'Bearer T' }, withCredentials: false });
+      expect(sentNames()).toEqual([]);
+    });
+
+    it.each([['the connection ends', {}], ['the ticket ran out', { response: { status: 401 } }]])(
+      'carries on over the internet when %s', async (_why, error) => {
+        directPost.mockRejectedValue(error);
+        await upload();
+        expect(sentNames().sort()).toEqual(['b.jpg', 'c.jpg']);
+      }
+    );
+
+    it('uses the internet when the private address does not answer', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('unreachable'); }));
+      await upload();
+      expect(directPost).not.toHaveBeenCalled();
+      expect(sentNames()).toHaveLength(2);
+    });
   });
 });

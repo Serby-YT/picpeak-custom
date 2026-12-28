@@ -5,6 +5,7 @@ const fs = require('fs').promises;
 const { db, logActivity } = require('../database/db');
 const { adminAuth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permissions');
+const { createUploadTicket, uploadAuth } = require('../middleware/uploadTicket');
 const { ensureThumbnail, extractCaptureDate } = require('../services/imageProcessor');
 const { isVideoMimeType } = require('../services/videoProcessor');
 const { checkExisting, filesSafeToDelete, storeUpload } = require('../services/photoIntake');
@@ -112,9 +113,24 @@ const uploadTimeout = (timeout = 300000) => { // 5 minutes default
   };
 };
 
+// Thumbnails wait their turn while photos are still coming in
+const whileUploading = (req, res, next) => {
+  const done = imageDerivativeQueue.uploadStarted();
+  res.on('close', done);
+  next();
+};
+
+// Where to send photos when the browser is near the server: its private address,
+// without the detour over the internet. The page tries it and falls back by itself.
+router.post('/:eventId/upload-ticket', adminAuth, requirePermission('photos.upload'), (req, res) => {
+  const url = process.env.DIRECT_UPLOAD_URL;
+  if (!url) return res.json({ url: null });
+  res.json({ url: url.replace(/\/+$/, ''), ticket: createUploadTicket(req.admin.id, req.params.eventId) });
+});
+
 // Upload photos for an event
 // Max file count is configurable via general settings
-router.post('/:eventId/upload', adminAuth, requirePermission('photos.upload'), uploadTimeout(600000), resolveAllowedTypes, async (req, res, next) => { // 10 minute timeout
+router.post('/:eventId/upload', uploadAuth, requirePermission('photos.upload'), whileUploading, uploadTimeout(600000), resolveAllowedTypes, async (req, res, next) => { // 10 minute timeout
   let maxFilesPerUpload;
   try {
     maxFilesPerUpload = await getMaxFilesPerUpload();

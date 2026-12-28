@@ -182,7 +182,8 @@
     "failedCount_one": "{{count}} file did not make it",
     "failedCount_other": "{{count}} files did not make it",
     "removeFile": "Remove {{name}}",
-    "notReadable": "The server could not read this file"
+    "notReadable": "The server could not read this file",
+    "directRoute": "Direct connection to the server."
   },
   "navigation": {
     "dashboard": "Dashboard",

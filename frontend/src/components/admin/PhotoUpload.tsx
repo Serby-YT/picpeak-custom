@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FolderOpen, Image, Loader2, Upload, X } from 'lucide-react';
+import axios from 'axios';
 import { clsx } from 'clsx';
 import { toast } from 'react-toastify';
 import { useQuery } from '@tanstack/react-query';
@@ -18,6 +19,7 @@ import {
   type FileStatus,
   type SendBatch,
 } from '../../utils/uploadQueue';
+import { findUploadRoute, type UploadRoute } from '../../utils/uploadRoute';
 
 interface PhotoUploadProps {
   eventId: number;
@@ -48,6 +50,7 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
   const [sentBytes, setSentBytes] = useState(0);
   const [plannedBytes, setPlannedBytes] = useState(0);
   const [plannedCount, setPlannedCount] = useState(0);
+  const [isDirect, setIsDirect] = useState(false);
   const [failed, setFailed] = useState<FailedFile[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -151,7 +154,7 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
     return asked ? conflict : 'add';
   };
 
-  const sendBatch = (choice: ConflictChoice): SendBatch => async (batch, onBytes) => {
+  const sendBatch = (choice: ConflictChoice, route: UploadRoute): SendBatch => async (batch, onBytes) => {
     const formData = new FormData();
     // Fields first: the server reads the form in order
     formData.append('on_conflict', choice);
@@ -164,8 +167,13 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
     const watchdog = setInterval(() => {
       if (!delivered && Date.now() - lastProgressAt > STALL_TIMEOUT_MS) controller.abort();
     }, 5000);
+    const wasDirect = route.direct;
+    const { url, ...way } = route.target(eventId);
     try {
-      const { data } = await api.post(`/admin/events/${eventId}/upload`, formData, {
+      // Plain axios for the private address: api would answer an expired ticket by
+      // sending the admin to the login page in the middle of an upload
+      const { data } = await (wasDirect ? axios : api).post(url, formData, {
+        ...way,
         signal: controller.signal,
         onUploadProgress: (e) => {
           lastProgressAt = Date.now();
@@ -174,6 +182,15 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
         },
       });
       return { errors: data.errors ?? [], skipped: data.skipped?.length ?? 0 };
+    } catch (error) {
+      // Left the house, or the ticket ran out: the next try goes over the internet
+      const status = (error as { response?: { status?: number } }).response?.status;
+      if (wasDirect && (!status || status === 401 || status === 403)) {
+        route.giveUpDirect();
+        setIsDirect(false);
+        throw new Error('Direct connection lost');
+      }
+      throw error;
     } finally {
       clearInterval(watchdog);
     }
@@ -196,8 +213,10 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
       const weigh = (list: File[]) => list.reduce((sum, f) => sum + f.size, 0);
       const plain = small.filter((f) => choiceFor(f) === 'add');
       const asked = small.filter((f) => choiceFor(f) !== 'add');
-      const first = await runUploads(plain, sendBatch('add'), { onProgress: setSentBytes });
-      const second = await runUploads(asked, sendBatch(conflict), {
+      const route = await findUploadRoute(eventId);
+      setIsDirect(route.direct);
+      const first = await runUploads(plain, sendBatch('add', route), { onProgress: setSentBytes });
+      const second = await runUploads(asked, sendBatch(conflict, route), {
         onProgress: (bytes) => setSentBytes(weigh(plain) + bytes),
       });
       problems.push(...first.failed, ...second.failed);
@@ -205,14 +224,27 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
       let done = weigh(small);
       for (const film of films) {
         try {
-          const stored = await photosService.uploadLargeFile(
-            eventId,
-            film,
-            selectedCategoryId,
-            (percent) => setSentBytes(done + (film.size * percent) / 100),
-            choiceFor(film)
-          );
-          if (stored.length === 0) throw new Error(t('upload.notReadable'));
+          let stored = false;
+          if (route.direct) {
+            // No size limit on the private address: in one go
+            try {
+              const result = await sendBatch(choiceFor(film), route)([film], (bytes) => setSentBytes(done + Math.min(bytes, film.size)));
+              if (result.errors.length > 0) throw new Error(result.errors[0].error);
+              stored = true;
+            } catch (error) {
+              if (route.direct) throw error;
+            }
+          }
+          if (!stored) {
+            const photos = await photosService.uploadLargeFile(
+              eventId,
+              film,
+              selectedCategoryId,
+              (percent) => setSentBytes(done + (film.size * percent) / 100),
+              choiceFor(film)
+            );
+            if (photos.length === 0) throw new Error(t('upload.notReadable'));
+          }
         } catch (error) {
           problems.push({ file: film, reason: messageOf(error) });
         }
@@ -400,7 +432,7 @@ export const PhotoUpload: React.FC<PhotoUploadProps> = ({ eventId, onUploadCompl
           <div className="w-full bg-neutral-200 dark:bg-neutral-700 rounded-full h-2">
             <div className="bg-primary-600 h-2 rounded-full transition-all duration-300" style={{ width: `${percent}%` }} />
           </div>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('upload.keepOpen')}</p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{isDirect ? `${t('upload.directRoute')} ` : ''}{t('upload.keepOpen')}</p>
         </div>
       )}
     </div>
