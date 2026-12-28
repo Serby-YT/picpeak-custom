@@ -41,6 +41,8 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ slug, selected, onEx
 
   // Leaving selection while photos are on their way must not open a share sheet later
   const fetching = useRef<AbortController | null>(null);
+  const picks = useRef('');
+  picks.current = selected.map((p) => p.id).join(',');
   useEffect(() => () => fetching.current?.abort(), []);
 
   // A prepared batch belongs to the picks it was made from.
@@ -69,10 +71,16 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ slug, selected, onEx
     const progress = (done: number, total: number) => setPhase({ kind: 'working', done, total });
     try {
       if (method === 'share') {
+        const asked = picks.current;
         const controller = new AbortController();
         fetching.current = controller;
         const files = await fetchAsFiles(slug, selected, progress, controller.signal);
         if (controller.signal.aborted) return;
+        if (picks.current !== asked) {
+          // Another photo was picked meanwhile; this batch would leave it out
+          setPhase({ kind: 'idle' });
+          return;
+        }
         // On a fast connection the first tap still counts and the sheet opens by
         // itself; otherwise the guest taps "Save" once the files are in.
         setPhase({ kind: 'ready', files });
