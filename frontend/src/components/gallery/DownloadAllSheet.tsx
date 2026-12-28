@@ -220,7 +220,7 @@ const ZipParts: React.FC<{ slug: string; inApp: boolean }> = ({ slug, inApp }) =
   }, [storageKey]);
 
   const startPart = (index: number) => {
-    if (parts && parts.length > 0) {
+    if (parts && parts.length > 1) {
       galleryService.downloadPart(slug, index, parts.length);
     } else {
       galleryService.downloadAllPhotos(slug);

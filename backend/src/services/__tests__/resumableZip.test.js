@@ -10,6 +10,7 @@ const {
   parseRange,
   splitIntoParts,
   withFileStats,
+  sendResumableZip,
   PART_TARGET_BYTES
 } = require('../resumableZip');
 
@@ -174,6 +175,16 @@ describe('resumableZip', () => {
     gone = true;
     stuck.destroy();
     await expect(finished).resolves.toBeUndefined();
+  });
+
+  it('does not read or count a download the visitor left before it began', async () => {
+    const layout = buildLayout(await sampleEntries());
+    const res = Object.assign(new Writable({ write(_c, _e, done) { done(); } }), { setHeader() {}, status() {} });
+    res.destroy();
+    const spy = jest.spyOn(fs, 'createReadStream');
+    expect(await sendResumableZip({ method: 'GET', headers: {} }, res, layout, 'x.zip')).toEqual({ complete: false });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('parses the Range headers download managers send', () => {

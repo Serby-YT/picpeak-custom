@@ -21,6 +21,7 @@ import { FeedbackIdentityModal } from '../FeedbackIdentityModal';
 import { galleryService } from '../../../services/gallery.service';
 import { analyticsService } from '../../../services/analytics.service';
 import { savePhoto } from '../../../utils/photoSaver';
+import { detectSaveEnvironment } from '../../../utils/saveSelected';
 import { toast } from 'react-toastify';
 
 import './GalleryPremiumLayout.css';
@@ -313,6 +314,8 @@ export const GalleryPremiumLayout: React.FC<GalleryPremiumLayoutProps> = ({
 
     const photo = filteredPhotos.find(p => p.url === slide.src);
     if (photo) {
+      // This viewer covers and disables the rest of the page, save bar included
+      if (detectSaveEnvironment().ios) setLightboxIndex(-1);
       savePhoto(slug, photo);
     }
   }, [allowDownloads, filteredPhotos, slug]);

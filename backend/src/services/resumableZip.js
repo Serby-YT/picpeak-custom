@@ -360,9 +360,11 @@ async function sendResumableZip(req, res, layout, filename) {
     return { complete: false };
   }
 
-  let aborted = false;
+  // They may have left already, while the file list was being read
+  let aborted = Boolean(res.destroyed);
   res.on('close', () => { if (!res.writableFinished) aborted = true; });
 
+  if (aborted) return { complete: false };
   await writeRange(layout, start, end, res, () => aborted);
   if (!aborted) res.end();
   return { complete: !aborted && end === layout.size - 1 };

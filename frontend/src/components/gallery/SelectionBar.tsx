@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, X, Loader2 } from 'lucide-react';
 import type { Photo } from '../../types';
@@ -39,6 +39,10 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ slug, selected, onEx
   const count = selected.length;
   const method = pickSaveMethod(selected, env);
 
+  // Leaving selection while photos are on their way must not open a share sheet later
+  const fetching = useRef<AbortController | null>(null);
+  useEffect(() => () => fetching.current?.abort(), []);
+
   // A prepared batch belongs to the picks it was made from.
   useEffect(() => {
     setPhase((p) => (p.kind === 'ready' || p.kind === 'error' ? { kind: 'idle' } : p));
@@ -65,7 +69,10 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ slug, selected, onEx
     const progress = (done: number, total: number) => setPhase({ kind: 'working', done, total });
     try {
       if (method === 'share') {
-        const files = await fetchAsFiles(slug, selected, progress);
+        const controller = new AbortController();
+        fetching.current = controller;
+        const files = await fetchAsFiles(slug, selected, progress, controller.signal);
+        if (controller.signal.aborted) return;
         // On a fast connection the first tap still counts and the sheet opens by
         // itself; otherwise the guest taps "Save" once the files are in.
         setPhase({ kind: 'ready', files });
