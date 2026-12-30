@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, Images, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { formatSize } from '../../utils/formatSize';
 import { Button } from '../common';
 import { galleryService, type DownloadPart } from '../../services/gallery.service';
 import { analyticsService } from '../../services/analytics.service';
@@ -14,13 +15,6 @@ interface DownloadAllSheetProps {
   photos: Photo[];
   onClose: () => void;
 }
-
-// Decimal units, the way phones and browsers' download lists count, so the total
-// here matches the size the browser shows while downloading
-const formatSize = (bytes: number): string => {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
-};
 
 /**
  * Taking the whole gallery home, on a phone. What a phone can do differs:

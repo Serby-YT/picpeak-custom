@@ -197,6 +197,12 @@ class FeedbackService {
     return response.data;
   }
 
+  /** Photo ids this visitor has given a heart */
+  async getMyLikes(slug: string): Promise<number[]> {
+    const response = await api.get<Array<{ feedback_type: string; photo_id: number }>>(`/gallery/${slug}/my-feedback`);
+    return response.data.filter((f) => f.feedback_type === 'like').map((f) => f.photo_id);
+  }
+
   async getGalleryFeedbackSummary(slug: string) {
     const response = await api.get(`/gallery/${slug}/feedback-summary`);
     return response.data;

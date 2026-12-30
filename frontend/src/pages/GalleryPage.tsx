@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocalizedDate } from '../hooks/useLocalizedDate';
 import { useQuery } from '@tanstack/react-query';
 
-import { Card, CardContent, Input, Button, Loading, ReCaptcha } from '../components/common';
+import { Card, CardContent, Input, Button, ReCaptcha } from '../components/common';
 import { useGalleryAuth, useTheme } from '../contexts';
 import { useGalleryInfo } from '../hooks/useGallery';
 import { GalleryView } from '../components/gallery';
@@ -225,13 +225,7 @@ export const GalleryPage: React.FC = () => {
 
   // Show loading state
   if (isLoadingInfo) {
-    return (
-      <div className="min-h-screen" style={{ backgroundColor: 'var(--color-background)' }}>
-        <div className="min-h-screen flex items-center justify-center">
-          <Loading size="lg" text={t('gallery.loading')} />
-        </div>
-      </div>
-    );
+    return <div className="cg-wait" role="status" aria-label={t('gallery.loading')} />;
   }
 
   if (identifierError && !resolvedSlug && !isResolvingIdentifier) {
@@ -410,7 +404,12 @@ export const GalleryPage: React.FC = () => {
 
   // Show gallery view if authenticated
   if (isAuthenticated && event) {
-    return <GalleryView slug={gallerySlugForView} event={event} />;
+    return <GalleryView slug={gallerySlugForView} event={event} hasPassword={requiresPassword} />;
+  }
+
+  // The share link is signing the visitor in: straight to the cover, no box in between
+  if (!requiresPassword && isSigningIn) {
+    return <div className="cg-wait" role="status" aria-label={t('gallery.loading')} />;
   }
 
   // Show login form
@@ -490,23 +489,16 @@ export const GalleryPage: React.FC = () => {
                   </p>
                 </>
               ) : (
-                // No password: the share link signs the visitor in. Still not
-                // signed in once that has run means the page was opened without
-                // the link (by the gallery's name), which no longer gets in.
-                isSigningIn ? (
-                  <div className="flex justify-center py-4">
-                    <Loading size="sm" text={t('gallery.loading')} />
-                  </div>
-                ) : (
-                  <div className="text-center space-y-3">
-                    <h2 className="text-base sm:text-lg lg:text-xl font-semibold text-theme">
-                      {t('gallery.useShareLinkTitle', 'Open this gallery from your link')}
-                    </h2>
-                    <p className="text-sm text-muted-theme">
-                      {t('gallery.useShareLinkHint', 'Please use the link your photographer sent you to view these photos.')}
-                    </p>
-                  </div>
-                )
+                // Still not signed in: the page was opened without the share link
+                // (by the gallery's name), which no longer gets in.
+                <div className="text-center space-y-3">
+                  <h2 className="text-base sm:text-lg lg:text-xl font-semibold text-theme">
+                    {t('gallery.useShareLinkTitle', 'Open this gallery from your link')}
+                  </h2>
+                  <p className="text-sm text-muted-theme">
+                    {t('gallery.useShareLinkHint', 'Please use the link your photographer sent you to view these photos.')}
+                  </p>
+                </div>
               )}
             </CardContent>
           </Card>

@@ -1,4 +1,5 @@
 import React from "react";
+import { safeHref } from "../../utils/safeHref";
 
 export interface GalleryCredit {
   name: string;
@@ -14,17 +15,6 @@ interface HeroCreditsProps {
   // Other photographers credited on this gallery.
   credits?: GalleryCredit[];
 }
-
-// Only absolute http(s) links become anchors; anything else renders as text.
-const safeHref = (url?: string | null): string | null => {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
-};
 
 /**
  * Credit lines at the bottom of the gallery hero: the studio first (linked to

@@ -3,7 +3,7 @@ import { differenceInDays, parseISO } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
-import { Button, SkeletonGalleryGrid, Skeleton } from '../common';
+import { Button } from '../common';
 import { useGalleryAuth, useTheme } from '../../contexts';
 import { useGalleryPhotos, useDownloadAllPhotos } from '../../hooks/useGallery';
 import { PhotoGridWithLayouts } from './PhotoGridWithLayouts';
@@ -21,6 +21,7 @@ import { GALLERY_THEME_PRESETS } from '../../types/theme.types';
 import { api } from '../../config/api';
 import { Upload, Menu } from 'lucide-react';
 import { galleryService } from '../../services/gallery.service';
+import { ClientGallery } from './client/ClientGallery';
 import { DownloadAllSheet } from './DownloadAllSheet';
 import { PhotoSaveBar } from './PhotoSaveBar';
 import { SelectionBar } from './SelectionBar';
@@ -33,6 +34,8 @@ import { getPublicSettings } from '../../services/publicSettings';
 
 interface GalleryViewProps {
   slug: string;
+  /** There is a password to come back with, so logging out means something */
+  hasPassword?: boolean;
   event: {
     id: number;
     event_name: string;
@@ -48,7 +51,7 @@ interface GalleryViewProps {
   };
 }
 
-export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
+export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event, hasPassword = false }) => {
   const { t } = useTranslation();
   const { logout } = useGalleryAuth();
   const { setTheme, theme } = useTheme();
@@ -470,9 +473,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
     // A phone gets a choice, straight away: Photos, ZIP parts, or the way out of
     // an app's browser that cannot save files. Where there is nothing to choose,
     // on a computer or for a small gallery on Android, the ZIP just starts.
-    const env = detectSaveEnvironment();
-    const bytes = downloadList.reduce((sum, p) => sum + bytesOf(p), 0);
-    if (env.touch && (env.ios || env.inApp || bytes > SINGLE_ZIP_MAX_BYTES)) {
+    if (downloadAsks) {
       setShowDownloadSheet(true);
     } else {
       downloadAllMutation.mutate(slug);
@@ -515,6 +516,12 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
     const taken = (p: Photo) => new Date(p.captured_at || p.uploaded_at).getTime();
     return [...(data?.photos || [])].sort((a, b) => taken(a) - taken(b));
   }, [data?.photos]);
+
+  const downloadAsks = useMemo(() => {
+    const env = detectSaveEnvironment();
+    const bytes = downloadList.reduce((sum, p) => sum + bytesOf(p), 0);
+    return env.touch && (env.ios || env.inApp || bytes > SINGLE_ZIP_MAX_BYTES);
+  }, [downloadList]);
 
   const exitSelection = () => {
     setSelectedPhotos(new Set());
@@ -575,32 +582,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
     }
   }, [showUrgentWarning, daysUntilExpiration, slug]);
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen" style={{ backgroundColor: 'var(--color-background)' }}>
-        {/* Header Skeleton */}
-        <header className="bg-surface border-b border-surface sticky top-0 z-40">
-          <div className="container py-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <Skeleton height={32} width={200} className="mb-2" />
-                <Skeleton height={20} width={300} />
-              </div>
-              <div className="flex items-center gap-2">
-                <Skeleton height={40} width={120} />
-                <Skeleton height={40} width={100} />
-              </div>
-            </div>
-          </div>
-        </header>
-        
-        {/* Content Skeleton */}
-        <div className="container mt-6">
-          <Skeleton height={80} className="mb-6" />
-          <SkeletonGalleryGrid count={12} />
-        </div>
-      </div>
-    );
+  // The feedback settings decide which page this is, so they are waited for as well
+  if (isLoading || (data && !feedbackSettings)) {
+    return <div className="cg-wait" aria-busy="true" />;
   }
 
   if (error || !data) {
@@ -644,6 +628,37 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ slug, event }) => {
   // Full-page layouts (gallery-premium, gallery-story) have their own integrated UI
   // Skip all wrapper elements (header, footer, sidebar, filters) for these layouts
   const isFullPageLayout = theme.galleryLayout === 'gallery-premium' || theme.galleryLayout === 'gallery-story';
+
+  // The client's page. Galleries that use something it does not have keep the older page.
+  const guestUploads = data.event?.allow_user_uploads || event.allow_user_uploads;
+  const usesOlderPage = isFullPageLayout || guestUploads || useCanvasRendering
+    || protectionLevel === 'enhanced' || protectionLevel === 'maximum'
+    || (feedbackSettings?.feedback_enabled && (feedbackSettings.allow_comments || feedbackSettings.require_name_email));
+  if (!usesOlderPage && data.photos.length > 0) {
+    return (
+      <>
+        <ClientGallery
+          slug={slug}
+          event={{ ...event, ...data.event }}
+          photos={filteredPhotos}
+          categories={data.categories || []}
+          hero={defaultHeroPhoto}
+          branding={brandingSettings}
+          allowDownloads={allowDownloads}
+          allowLikes={!!feedbackSettings?.feedback_enabled && !!feedbackSettings.allow_likes}
+          downloadAsks={downloadAsks}
+          onDownloadAll={handleDownloadAll}
+          isDownloading={downloadAllMutation.isPending}
+          busy={showDownloadSheet}
+          onLogout={hasPassword ? logout : undefined}
+        />
+        {showDownloadSheet && (
+          <DownloadAllSheet slug={slug} photos={downloadList} onClose={() => setShowDownloadSheet(false)} />
+        )}
+        <PhotoSaveBar />
+      </>
+    );
+  }
 
   // For full-page layouts, render just the PhotoGridWithLayouts without any wrappers
   if (isFullPageLayout) {
