@@ -70,7 +70,8 @@ const coverSrc = (p: Photo): string => {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  if (isVideoPhoto(p)) return p.hero_url || p.thumbnail_url || p.url;
+  // there is no cover file made from a film, only its still
+  if (isVideoPhoto(p)) return p.thumbnail_url ? withWidth(p.thumbnail_url, 1200) : '';
   if (W >= H && p.hero_url) {
     const tier = [1280, 1920, 2560].find((w) => w >= Math.max(W, H * 16 / 9) * dpr * 0.85);
     return tier ? withWidth(p.hero_url, tier) : p.hero_url;
@@ -353,7 +354,15 @@ export const ClientGallery: React.FC<ClientGalleryProps> = ({
       </React.Fragment>
     );
   });
-  const cover = useMemo(() => (hero ? buildResourceUrl(coverSrc(hero)) : null), [hero]);
+  const cover = useMemo(() => {
+    const src = hero && coverSrc(hero);
+    return src ? buildResourceUrl(src) : null;
+  }, [hero]);
+  // Should the big file fail, the small copy is still better than a black page
+  const coverFailed = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const spare = hero?.thumbnail_url && buildResourceUrl(hero.thumbnail_url);
+    if (spare && e.currentTarget.src !== new URL(spare, window.location.href).href) e.currentTarget.src = spare;
+  };
   const current = at === null ? null : list[at];
   const position = at === null ? 0 : (wall.current?.shown.indexOf(at) ?? 0) + 1;
   const pickText =
@@ -369,8 +378,9 @@ export const ClientGallery: React.FC<ClientGalleryProps> = ({
           <img
             src={cover}
             alt=""
-            ref={(img) => { if (img?.complete) img.classList.add('in'); }}
+            ref={(img) => { if (img?.complete && img.naturalWidth) img.classList.add('in'); }}
             onLoad={(e) => e.currentTarget.classList.add('in')}
+            onError={coverFailed}
             style={{ objectPosition: event.hero_image_anchor || 'center' }}
             {...{ fetchpriority: 'high' }}
           />
